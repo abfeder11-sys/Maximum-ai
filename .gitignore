@@ -1,0 +1,55 @@
+*.iml
+.gradle
+.kotlin
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+/build
+app/build/
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+*.local.properties
+keystore.properties
+signing.properties
+
+# Environment & local secrets
+.env
+.env.*
+!.env.example
+
+# Signing keys, keystores & credentials
+debug.keystore
+debug.keystore.base64
+*.keystore
+*.keystore.base64
+*.jks
+*.p12
+*.pfx
+*.pem
+*.key
+my-upload-key.jks
+*service-account*.json
+*firebase-adminsdk*.json
+
+# Build outputs, APKs & AABs
+.build-outputs/
+*.apk
+*.ap_
+*.aab
+
+# AI Studio internal workspace & temporary chat uploads
+.aistudio/
+public/assets/aistudio/
+
+# Temporary / backup files
+*.bak
+*.tmp
+*~
+
