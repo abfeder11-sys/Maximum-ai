@@ -1,3 +1,4 @@
+import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import java.io.File
 import javax.inject.Inject
 import org.gradle.api.DefaultTask
@@ -82,6 +83,10 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+}
+
+googleServices {
+  missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN
 }
 
 // Some unused dependencies are commented out below instead of being removed.

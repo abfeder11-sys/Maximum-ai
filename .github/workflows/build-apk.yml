@@ -44,25 +44,31 @@ jobs:
           GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
-            echo "$GOOGLE_SERVICES_JSON_B64" | base64 -d > app/google-services.json
-            echo "Loaded app/google-services.json from GOOGLE_SERVICES_JSON_B64 secret."
-          elif [ -f "app/google-services.json" ]; then
-            echo "Using repository app/google-services.json."
+            TMP_GS=$(mktemp)
+            if printf '%s' "$GOOGLE_SERVICES_JSON_B64" | tr -d '[:space:]' | base64 -d > "$TMP_GS" 2>/dev/null && python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert 'client' in d and 'project_info' in d" "$TMP_GS" 2>/dev/null; then
+              mv "$TMP_GS" app/google-services.json
+              echo "Loaded valid app/google-services.json from GOOGLE_SERVICES_JSON_B64 secret."
+            else
+              rm -f "$TMP_GS"
+              echo "::warning::GOOGLE_SERVICES_JSON_B64 is not valid base64 JSON; keeping repository google-services.json if present."
+            fi
+          fi
+          if [ -f "app/google-services.json" ]; then
+            echo "Using app/google-services.json."
+            grep -E '"package_name"|"project_id"' app/google-services.json || true
           elif [ -f "google-services.json" ]; then
             cp google-services.json app/google-services.json
             echo "Copied root google-services.json to app/google-services.json."
-          else
-            echo "No app/google-services.json present; Google Services passthrough enabled."
-          fi
-          if [ -f "app/google-services.json" ]; then
             grep -E '"package_name"|"project_id"' app/google-services.json || true
+          else
+            echo "No app/google-services.json present; Google Services plugin will warn and continue."
           fi
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        run: ./gradlew assembleDebug --no-daemon --no-configuration-cache --stacktrace
 
       - name: Run Unit & Robolectric Tests
-        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+        run: ./gradlew testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace
 
       - name: Verify APK Output
         if: always()
