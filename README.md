@@ -67,12 +67,13 @@ MAXIMUM היא אפליקציית Android נייטיבית (Kotlin + Jetpack Com
 `app/build/outputs/apk/debug/app-debug.apk`
 
 ### GitHub Actions — בנייה והורדת APK אוטומטית
-קובץ ה-Workflow מוגדר ב-`.github/workflows/build-apk.yml` ורץ אוטומטית בכל `push` ל-`main` או בהפעלה ידנית:
-1. פתח את המאגר ב-GitHub ועבור ללשונית **Actions**.
-2. בחר ב-Workflow בשם **Build MAXIMUM Android APK**.
-3. לחץ על **Run workflow** (אם ברצונך להריץ ידנית) והמתן לסיום הריצה.
-4. בתחתית דף הריצה תחת **Artifacts**, הורד את **`MAXIMUM-debug-apk`**.
-5. חלץ את קובץ ה-`app-debug.apk`, העבר למכשיר Android ואשר התקנה ממקור זה.
+קובץ ה-Workflow מוגדר ב-`.github/workflows/build-apk.yml` ורץ אוטומטית בכל `push` ל-`main`/`master` או בהפעלה ידנית:
+1. *(אופציונלי עבור חיבור Firebase AI ב-CI)* הוסף ב-GitHub תחת **Settings -> Secrets and variables -> Actions** את הסוד `GOOGLE_SERVICES_JSON_B64` (תוכן `app/google-services.json` מקודד ב-Base64). אם הקובץ לא סופק, הבנייה עדיין עוברת נקי לחלוטין ללא אזהרות.
+2. פתח את המאגר ב-GitHub ועבור ללשונית **Actions**.
+3. בחר ב-Workflow בשם **Build MAXIMUM APK**.
+4. לחץ על **Run workflow** (אם ברצונך להריץ ידנית) והמתן לסיום הריצה.
+5. בתחתית דף הריצה תחת **Artifacts**, הורד את **`MAXIMUM-debug-apk`**.
+6. חלץ את קובץ ה-`app-debug.apk`, העבר למכשיר Android ואשר התקנה ממקור זה.
 
 ---
 
