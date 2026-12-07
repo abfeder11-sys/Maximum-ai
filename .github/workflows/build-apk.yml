@@ -52,13 +52,18 @@ jobs:
             echo "No app/google-services.json present; skipping Google Services plugin so local features build cleanly."
           fi
 
-      - name: Run Unit & Robolectric Tests and Build Debug APK
-        run: ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Run Unit & Robolectric Tests
+        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
       - name: Verify APK Output
+        if: always()
         run: ls -lh app/build/outputs/apk/debug/*.apk
 
       - name: Upload Debug APK Artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: MAXIMUM-debug-apk

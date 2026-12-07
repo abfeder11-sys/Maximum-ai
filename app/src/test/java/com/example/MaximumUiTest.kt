@@ -23,43 +23,59 @@ class MaximumUiTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
 
+    private fun waitForTag(tag: String, timeoutMillis: Long = 10_000L) {
+        composeRule.waitUntil(timeoutMillis = timeoutMillis) {
+            composeRule.onAllNodesWithTag(tag)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+    }
+
     @Test
     fun onboarding_skip_and_bottomNavigation_acrossAllFiveTabs() {
-        // First launch shows Onboarding
-        if (composeRule.onAllNodesWithTag("onboarding_skip_button").fetchSemanticsNodes().isNotEmpty()) {
-            composeRule.onNodeWithTag("onboarding_skip_button").performClick()
-            composeRule.waitForIdle()
+        // Wait until either Onboarding or Home has settled after DataStore initial read
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            composeRule.onAllNodesWithTag("onboarding_skip_button").fetchSemanticsNodes().isNotEmpty() ||
+                composeRule.onAllNodesWithTag("daily_checkin_card").fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Verify Home screen rendered
+        if (composeRule.onAllNodesWithTag("onboarding_skip_button").fetchSemanticsNodes().isNotEmpty()) {
+            composeRule.onNodeWithTag("onboarding_skip_button").performClick()
+        }
+
+        // Wait for async DataStore write to transition from Onboarding to Home
+        waitForTag("daily_checkin_card", timeoutMillis = 10_000L)
         composeRule.onNodeWithTag("daily_checkin_card").assertIsDisplayed()
 
         // Navigate across all 5 main tabs
         composeRule.onNodeWithTag("nav_tab_goals").performClick()
+        waitForTag("add_goal_button")
         composeRule.onNodeWithTag("add_goal_button").assertIsDisplayed()
 
         composeRule.onNodeWithTag("nav_tab_coach").performClick()
+        waitForTag("coach_message_input")
         composeRule.onNodeWithTag("coach_message_input").assertIsDisplayed()
 
         composeRule.onNodeWithTag("nav_tab_performance").performClick()
+        waitForTag("open_daily_summary_button")
         composeRule.onNodeWithTag("open_daily_summary_button").assertIsDisplayed()
 
         composeRule.onNodeWithTag("nav_tab_profile").performClick()
+        waitForTag("open_settings_button")
         composeRule.onNodeWithTag("open_settings_button").assertIsDisplayed()
 
         // Navigate back to Home, scroll to Daily 3 Future slot, and add an action
         composeRule.onNodeWithTag("nav_tab_home").performClick()
+        waitForTag("home_lazy_column")
         composeRule.onNodeWithTag("home_lazy_column")
             .performScrollToNode(hasTestTag("daily3_slot_future"))
         composeRule.onNodeWithTag("daily3_slot_future").performClick()
 
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithTag("task_title_input").fetchSemanticsNodes().isNotEmpty()
-        }
+        waitForTag("task_title_input")
         composeRule.onNodeWithTag("task_title_input").performTextInput("קריאת 10 עמודים")
         composeRule.onNodeWithTag("confirm_add_task_button").performClick()
 
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
             composeRule.onAllNodesWithText("קריאת 10 עמודים").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText("קריאת 10 עמודים").assertIsDisplayed()
