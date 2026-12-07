@@ -31,6 +31,10 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 
 private const val TAG = "MaximumAiService"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
@@ -663,6 +667,49 @@ class MaximumAiService {
                 reply = if (reply.isNotBlank()) reply else "קלטתי אותך. בוא נפרק את המצב לצעד אחד ריאלי וברור.",
                 proposedActions = actions
             )
+        }
+
+        const val MISSING_FIREBASE_CONFIG_MESSAGE =
+            "שגיאת הגדרה (FIREBASE_NOT_INITIALIZED): Firebase לא אותחל בגרסת APK זו כי קובץ app/google-services.json חסר בעת הבנייה. יש להוסיף את הקובץ (או להגדיר את הסוד GOOGLE_SERVICES_JSON_B64 ב-GitHub Actions) ולבנות מחדש."
+
+        fun formatAiError(error: Throwable, firebaseInitialized: Boolean = true): String {
+            val rawMessage = error.message.orEmpty()
+            val lower = rawMessage.lowercase()
+            val errorType = error::class.simpleName ?: "Error"
+            val detail = rawMessage.takeIf { it.isNotBlank() }?.let { " ($errorType: $it)" } ?: " ($errorType)"
+
+            return when {
+                !firebaseInitialized || "default firebaseapp is not initialized" in lower || "firebaseapp" in lower && "not initialized" in lower ->
+                    MISSING_FIREBASE_CONFIG_MESSAGE
+
+                "app check" in lower || "attestation" in lower || "firebaseappcheck" in lower ||
+                    Regex("\\b403\\b").containsMatchIn(lower) || "permission_denied" in lower ->
+                    "שגיאת אימות (HTTP 403 / APP_CHECK): הבקשה נחסמה על ידי Firebase App Check או הרשאות הפרויקט. ב-Debug APK יש לרשום את ה-Debug Token מה-Logcat ב-Firebase Console -> App Check, או להשתמש ב-Release APK חתום עם SHA-256 רשום.$detail"
+
+                Regex("\\b401\\b").containsMatchIn(lower) || "unauthenticated" in lower || "api key" in lower || "api_key" in lower ->
+                    "שגיאת הרשאה (HTTP 401 / AUTH): מפתח ה-Firebase או הגבלות ה-API של הפרויקט אינם תקינים.$detail"
+
+                Regex("\\b400\\b").containsMatchIn(lower) || "invalid_argument" in lower ->
+                    "שגיאת בקשה (HTTP 400 / INVALID_ARGUMENT): בקשת המודל נדחתה עקב פרמטר או מודל לא נתמך.$detail"
+
+                error is QuotaExceededException || Regex("\\b429\\b").containsMatchIn(lower) ||
+                    "quota" in lower || "resource_exhausted" in lower || "resource exhausted" in lower ->
+                    "חריגת מכסה (HTTP 429 / QUOTA_EXCEEDED): מכסת הבקשות של Gemini בפרויקט מוצתה זמנית. נסה שוב בעוד כדקה.$detail"
+
+                error is TimeoutCancellationException || error is RequestTimeoutException ||
+                    error is SocketTimeoutException || Regex("\\b504\\b").containsMatchIn(lower) || "timeout" in lower ->
+                    "פג זמן ההמתנה (TIMEOUT / 504): שרתי Gemini לא הגיבו בזמן. בדוק את החיבור ונסה שוב.$detail"
+
+                Regex("\\b503\\b").containsMatchIn(lower) || "unavailable" in lower || "overloaded" in lower ->
+                    "שירות עמוס (HTTP 503 / UNAVAILABLE): שרתי Gemini עמוסים זמנית. נסה שוב בעוד רגע.$detail"
+
+                error is UnknownHostException || error is ConnectException || error is IOException ||
+                    "unable to resolve host" in lower || "network" in lower ->
+                    "שגיאת רשת (NETWORK_ERROR): לא ניתן ליצור קשר עם שרתי Firebase/Gemini. בדוק את חיבור האינטרנט.$detail"
+
+                else ->
+                    "שגיאת חיבור ל-Gemini ($errorType): ${rawMessage.ifBlank { "שגיאה לא מזוהה" }}"
+            }
         }
     }
 }

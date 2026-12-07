@@ -83,6 +83,7 @@ fun CoachScreen(
     messages: List<ChatMessageEntity>,
     activeMode: CoachMode,
     aiEnabled: Boolean,
+    firebaseInitialized: Boolean,
     coachUiState: CoachUiState,
     isOnline: Boolean,
     prefillPrompt: String?,
@@ -110,7 +111,10 @@ fun CoachScreen(
     }
 
     LaunchedEffect(messages.size, coachUiState) {
-        if (messages.isNotEmpty()) {
+        val total = listState.layoutInfo.totalItemsCount
+        if (total > 0) {
+            listState.animateScrollToItem(total - 1)
+        } else if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.size - 1)
         }
     }
@@ -146,7 +150,7 @@ fun CoachScreen(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(text = "MAXIMUM AI · ${activeMode.titleHe}", style = MaterialTheme.typography.titleMedium)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        val activeAi = isOnline && aiEnabled
+                        val activeAi = isOnline && aiEnabled && firebaseInitialized
                         Box(
                             modifier = Modifier
                                 .size(7.dp)
@@ -156,6 +160,7 @@ fun CoachScreen(
                         Text(
                             text = when {
                                 !aiEnabled -> "AI כבוי (מצב מקומי)"
+                                !firebaseInitialized -> "Firebase לא מוגדר (חסר google-services.json)"
                                 !isOnline -> "ללא אינטרנט (מצב מקומי)"
                                 else -> "מחובר · מצב אסטרטגי"
                             },
@@ -206,7 +211,7 @@ fun CoachScreen(
             }
         }
 
-        if (!isOnline || !aiEnabled) {
+        if (!isOnline || !aiEnabled || !firebaseInitialized) {
             Surface(
                 color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
                 modifier = Modifier.fillMaxWidth()
@@ -223,7 +228,11 @@ fun CoachScreen(
                     ) {
                         Icon(Icons.Rounded.WifiOff, contentDescription = null, modifier = Modifier.size(17.dp))
                         Text(
-                            text = if (!aiEnabled) "AI כבוי בהגדרות — ניתן להפעיל הכוונה מקומית." else "אין רשת — ניתן לקבל הכוונה מקומית מהירה.",
+                            text = when {
+                                !aiEnabled -> "AI כבוי בהגדרות — ניתן להפעיל הכוונה מקומית."
+                                !firebaseInitialized -> "Firebase לא מוגדר ב-APK זה (google-services.json חסר) — ניתן להשתמש בהכוונה מקומית."
+                                else -> "אין רשת — ניתן לקבל הכוונה מקומית מהירה."
+                            },
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
@@ -371,19 +380,27 @@ fun CoachScreen(
                 }
             }
 
-            if (coachUiState is CoachUiState.Error) {
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                        shape = MaterialTheme.shapes.medium
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(coachUiState.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick = onRequestLocalFallback) { Text("קבל הכוונה מקומית") }
-                                TextButton(onClick = onDismissError) { Text("סגור") }
-                            }
-                        }
+        }
+
+        if (coachUiState is CoachUiState.Error) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("coach_error_banner")
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = coachUiState.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = onRequestLocalFallback) { Text("קבל הכוונה מקומית") }
+                        TextButton(onClick = onDismissError) { Text("סגור") }
                     }
                 }
             }

@@ -14,6 +14,7 @@ import com.example.ai.OfflineCoachFallback
 import com.example.ai.ProposedAction
 import com.example.ai.ProposedActionJson
 import com.example.ai.ProposedActionType
+import com.example.ai.isFirebaseConfigured
 import com.example.data.analytics.AnalyticsEngine
 import com.example.data.analytics.PerformanceReport
 import com.example.data.local.ChallengeEntity
@@ -223,6 +224,9 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
     private val _aiTestState = MutableStateFlow<AiTestState>(AiTestState.Idle)
     val aiTestState: StateFlow<AiTestState> = _aiTestState.asStateFlow()
 
+    private val _challengeAiError = MutableStateFlow<String?>(null)
+    val challengeAiError: StateFlow<String?> = _challengeAiError.asStateFlow()
+
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
@@ -305,16 +309,22 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun isOnline(): Boolean {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val network = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        return runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }.getOrDefault(false)
     }
 
+    fun isFirebaseReady(): Boolean = isFirebaseConfigured(context)
+
     fun getFirebaseConnectionSummary(): Pair<Boolean, AppCheckProviderStatus> {
-        val hasApp = runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)
-        return hasApp to AppCheckStatusHolder.status
+        return isFirebaseReady() to AppCheckStatusHolder.status
     }
+
+    fun getAppCheckLastError(): String? = AppCheckStatusHolder.lastError
 
     // --- Onboarding ---
     fun completeOnboarding(
@@ -492,11 +502,15 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
     // --- Coach Suggest Daily 3 ---
     fun requestAiDailyThree() {
         if (!preferences.value.aiEnabled) {
-            _dailyThreeSuggestState.value = DailyThreeSuggestState.Error("תכונות ה-AI כבויות בהגדרות.")
+            _dailyThreeSuggestState.value = DailyThreeSuggestState.Error("תכונות ה-AI כבויות בהגדרות (AI_DISABLED).")
+            return
+        }
+        if (!isFirebaseReady()) {
+            _dailyThreeSuggestState.value = DailyThreeSuggestState.Error(MaximumAiService.MISSING_FIREBASE_CONFIG_MESSAGE)
             return
         }
         if (!isOnline()) {
-            _dailyThreeSuggestState.value = DailyThreeSuggestState.Error("אין חיבור אינטרנט כרגע. ניתן להגדיר Daily 3 ידנית.")
+            _dailyThreeSuggestState.value = DailyThreeSuggestState.Error("אין חיבור אינטרנט כרגע (OFFLINE). ניתן להגדיר Daily 3 ידנית.")
             return
         }
         viewModelScope.launch {
@@ -511,13 +525,13 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
                 _dailyThreeSuggestState.value = DailyThreeSuggestState.Ready(actions)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Daily 3 suggestion timed out", e)
-                _dailyThreeSuggestState.value = DailyThreeSuggestState.Error("הצעת ה-Daily 3 התעכבה. נסה שוב.")
+                _dailyThreeSuggestState.value = DailyThreeSuggestState.Error(MaximumAiService.formatAiError(e, isFirebaseReady()))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Daily 3 suggestion failed", e)
                 _dailyThreeSuggestState.value = DailyThreeSuggestState.Error(
-                    e.localizedMessage ?: "לא הצלחנו לייצר הצעה כרגע."
+                    MaximumAiService.formatAiError(e, isFirebaseReady())
                 )
             }
         }
@@ -589,11 +603,15 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
 
     fun requestAiGoalBreakdown(goal: GoalEntity) {
         if (!preferences.value.aiEnabled) {
-            _breakdownState.value = BreakdownUiState.Error("תכונות ה-AI כבויות בהגדרות.")
+            _breakdownState.value = BreakdownUiState.Error("תכונות ה-AI כבויות בהגדרות (AI_DISABLED).")
+            return
+        }
+        if (!isFirebaseReady()) {
+            _breakdownState.value = BreakdownUiState.Error(MaximumAiService.MISSING_FIREBASE_CONFIG_MESSAGE)
             return
         }
         if (!isOnline()) {
-            _breakdownState.value = BreakdownUiState.Error("אין חיבור לאינטרנט. ניתן להוסיף צעדים ידנית גם ללא רשת.")
+            _breakdownState.value = BreakdownUiState.Error("אין חיבור לאינטרנט (OFFLINE). ניתן להוסיף צעדים ידנית גם ללא רשת.")
             return
         }
         viewModelScope.launch {
@@ -604,12 +622,12 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
                 _breakdownState.value = BreakdownUiState.Ready(goal, suggestions)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Goal breakdown timed out", e)
-                _breakdownState.value = BreakdownUiState.Error("פירוק המטרה ארך יותר מדי זמן. נסה שוב.")
+                _breakdownState.value = BreakdownUiState.Error(MaximumAiService.formatAiError(e, isFirebaseReady()))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Goal breakdown failed", e)
-                _breakdownState.value = BreakdownUiState.Error(e.localizedMessage ?: "לא הצלחנו לפרק את המטרה כרגע.")
+                _breakdownState.value = BreakdownUiState.Error(MaximumAiService.formatAiError(e, isFirebaseReady()))
             }
         }
     }
@@ -648,11 +666,15 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
 
     fun requestAiChallengeProposal() {
         if (!preferences.value.aiEnabled) {
-            _statusBanner.value = "תכונות AI כבויות בהגדרות."
+            _challengeAiError.value = "תכונות AI כבויות בהגדרות (AI_DISABLED)."
+            return
+        }
+        if (!isFirebaseReady()) {
+            _challengeAiError.value = MaximumAiService.MISSING_FIREBASE_CONFIG_MESSAGE
             return
         }
         if (!isOnline()) {
-            _statusBanner.value = "אין חיבור אינטרנט להצעת אתגר AI."
+            _challengeAiError.value = "אין חיבור אינטרנט להצעת אתגר AI (OFFLINE)."
             return
         }
         viewModelScope.launch {
@@ -671,13 +693,20 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
                     isCoachProposed = true
                 )
                 _statusBanner.value = "המאמן הציע אתגר חדש — מחכה לאישורך."
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Challenge proposal timed out", e)
+                _challengeAiError.value = MaximumAiService.formatAiError(e, isFirebaseReady())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Challenge proposal failed", e)
-                _statusBanner.value = e.localizedMessage ?: "לא הצלחנו ליצור הצעת אתגר כרגע."
+                _challengeAiError.value = MaximumAiService.formatAiError(e, isFirebaseReady())
             }
         }
+    }
+
+    fun dismissChallengeAiError() {
+        _challengeAiError.value = null
     }
 
     fun approveChallenge(challenge: ChallengeEntity) {
@@ -967,29 +996,37 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
                 )
             )
 
-            if (useLocalFallback || !preferences.value.aiEnabled || !isOnline()) {
-                if (!preferences.value.aiEnabled || useLocalFallback) {
-                    val fallback = OfflineCoachFallback.buildGuidance(
-                        mode = currentMode,
-                        userMessage = trimmed,
-                        todayTasks = todayTasks.value,
-                        todayCheckIn = todayCheckIn.value,
-                        activeGoals = allGoals.value.filter { !it.isCompleted }
-                    )
-                    repository.insertChatMessage(
-                        ChatMessageEntity(
-                            role = "model",
-                            text = fallback.reply,
-                            pendingActionsJson = ProposedActionJson.encode(fallback.proposedActions),
-                            actionsResolved = fallback.proposedActions.isEmpty(),
-                            coachMode = currentMode.name
+            if (useLocalFallback || !preferences.value.aiEnabled || !isFirebaseReady() || !isOnline()) {
+                when {
+                    !preferences.value.aiEnabled || useLocalFallback -> {
+                        val fallback = OfflineCoachFallback.buildGuidance(
+                            mode = currentMode,
+                            userMessage = trimmed,
+                            todayTasks = todayTasks.value,
+                            todayCheckIn = todayCheckIn.value,
+                            activeGoals = allGoals.value.filter { !it.isCompleted }
                         )
-                    )
-                    _coachUiState.value = CoachUiState.Idle
-                } else {
-                    _coachUiState.value = CoachUiState.Error(
-                        "אין כרגע חיבור לאינטרנט. ההודעה נשמרה — ניתן ללחוץ על 'הכוונה מקומית מהירה' או להמשיך בכל הכלים המקומיים."
-                    )
+                        repository.insertChatMessage(
+                            ChatMessageEntity(
+                                role = "model",
+                                text = fallback.reply,
+                                pendingActionsJson = ProposedActionJson.encode(fallback.proposedActions),
+                                actionsResolved = fallback.proposedActions.isEmpty(),
+                                coachMode = currentMode.name
+                            )
+                        )
+                        _coachUiState.value = CoachUiState.Idle
+                    }
+                    !isFirebaseReady() -> {
+                        _coachUiState.value = CoachUiState.Error(
+                            MaximumAiService.MISSING_FIREBASE_CONFIG_MESSAGE
+                        )
+                    }
+                    else -> {
+                        _coachUiState.value = CoachUiState.Error(
+                            "אין כרגע חיבור לאינטרנט (OFFLINE). ההודעה נשמרה — ניתן ללחוץ על 'קבל הכוונה מקומית' או להמשיך בכל הכלים המקומיים."
+                        )
+                    }
                 }
                 return@launch
             }
@@ -1025,13 +1062,15 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
                 _coachUiState.value = CoachUiState.Idle
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Coach message timed out", e)
-                _coachUiState.value = CoachUiState.Error("המאמן התעכב מעבר לזמן הצפוי. נסה שוב בעוד רגע.")
+                _coachUiState.value = CoachUiState.Error(
+                    MaximumAiService.formatAiError(e, isFirebaseReady())
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Coach message failed", e)
                 _coachUiState.value = CoachUiState.Error(
-                    e.localizedMessage ?: "אירעה שגיאה בחיבור למאמן. בדוק את חיבור Firebase/App Check או נסה שוב."
+                    MaximumAiService.formatAiError(e, isFirebaseReady())
                 )
             }
         }
@@ -1278,9 +1317,11 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
 
             if (useAi) {
                 if (!preferences.value.aiEnabled) {
-                    _summaryGenState.value = SummaryGenerationState.Error("תכונות AI כבויות בהגדרות. נשמר סיכום מקומי.")
+                    _summaryGenState.value = SummaryGenerationState.Error("תכונות AI כבויות בהגדרות (AI_DISABLED). נשמר סיכום מקומי.")
+                } else if (!isFirebaseReady()) {
+                    _summaryGenState.value = SummaryGenerationState.Error("${MaximumAiService.MISSING_FIREBASE_CONFIG_MESSAGE} (נשמר סיכום מקומי)")
                 } else if (!isOnline()) {
-                    _summaryGenState.value = SummaryGenerationState.Error("אין חיבור לאינטרנט להפקת תובנות AI. נשמר סיכום מקומי.")
+                    _summaryGenState.value = SummaryGenerationState.Error("אין חיבור לאינטרנט להפקת תובנות AI (OFFLINE). נשמר סיכום מקומי.")
                 } else if (!hasSufficientData) {
                     _summaryGenState.value = SummaryGenerationState.Error("אין עדיין מספיק נתונים להפקת דוח AI מבוסס. נשמר סיכום מקומי.")
                 } else {
@@ -1299,12 +1340,17 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
                         if (aiRes.repeatingPatterns.isNotBlank()) patternsText = aiRes.repeatingPatterns
                         if (aiRes.nextWeekPriorities.isNotBlank()) prioritiesText = aiRes.nextWeekPriorities
                         _summaryGenState.value = SummaryGenerationState.Idle
+                    } catch (e: TimeoutCancellationException) {
+                        Log.e(TAG, "AI summary timed out", e)
+                        _summaryGenState.value = SummaryGenerationState.Error(
+                            "${MaximumAiService.formatAiError(e, isFirebaseReady())} — נשמר סיכום מקומי."
+                        )
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         Log.e(TAG, "AI summary failed", e)
                         _summaryGenState.value = SummaryGenerationState.Error(
-                            e.localizedMessage ?: "שגיאה בחיבור ל-AI. נשמרו הנתונים המקומיים."
+                            "${MaximumAiService.formatAiError(e, isFirebaseReady())} — נשמר סיכום מקומי."
                         )
                     }
                 }
@@ -1431,11 +1477,17 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
     // --- AI Connection Test ---
     fun testAiConnection() {
         if (!preferences.value.aiEnabled) {
-            _aiTestState.value = AiTestState.Error("תכונות AI כבויות בהגדרות.")
+            _aiTestState.value = AiTestState.Error("תכונות AI כבויות בהגדרות (AI_DISABLED).")
+            return
+        }
+        if (!isFirebaseReady()) {
+            _aiTestState.value = AiTestState.Error(
+                AppCheckStatusHolder.lastError ?: MaximumAiService.MISSING_FIREBASE_CONFIG_MESSAGE
+            )
             return
         }
         if (!isOnline()) {
-            _aiTestState.value = AiTestState.Error("אין חיבור אינטרנט כרגע.")
+            _aiTestState.value = AiTestState.Error("אין חיבור אינטרנט כרגע (OFFLINE).")
             return
         }
         viewModelScope.launch {
@@ -1443,11 +1495,14 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
             try {
                 val res = aiService.testAiConnection()
                 _aiTestState.value = AiTestState.Success("חיבור Gemini + App Check תקין: $res")
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "AI connection test timed out", e)
+                _aiTestState.value = AiTestState.Error(MaximumAiService.formatAiError(e, isFirebaseReady()))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "AI connection test failed", e)
-                _aiTestState.value = AiTestState.Error(e.localizedMessage ?: "בדיקת החיבור נכשלה.")
+                _aiTestState.value = AiTestState.Error(MaximumAiService.formatAiError(e, isFirebaseReady()))
             }
         }
     }

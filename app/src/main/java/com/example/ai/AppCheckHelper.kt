@@ -29,9 +29,18 @@ object AppCheckStatusHolder {
     var status: AppCheckProviderStatus = AppCheckProviderStatus.NOT_CONFIGURED
         private set
 
-    fun update(newStatus: AppCheckProviderStatus) {
+    @Volatile
+    var lastError: String? = null
+        private set
+
+    fun update(newStatus: AppCheckProviderStatus, error: String? = null) {
         status = newStatus
+        lastError = error
     }
+}
+
+fun isFirebaseConfigured(context: Context): Boolean {
+    return runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)
 }
 
 fun configureAppCheck(context: Context, intent: Intent?) {
@@ -40,8 +49,9 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             FirebaseApp.initializeApp(context)
         }
         if (FirebaseApp.getApps(context).isEmpty()) {
-            AppCheckStatusHolder.update(AppCheckProviderStatus.NOT_CONFIGURED)
-            Log.w(TAG, "FirebaseApp could not be initialized (google-services.json may be unconfigured).")
+            val reason = "FIREBASE_NOT_INITIALIZED: קובץ google-services.json לא נכלל ב-APK או אינו תקין."
+            AppCheckStatusHolder.update(AppCheckProviderStatus.NOT_CONFIGURED, reason)
+            Log.w(TAG, "FirebaseApp could not be initialized (google-services.json may be missing).")
             return
         }
 
@@ -60,13 +70,13 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     .commit()
                 Log.d(TAG, "App Check debug secret configured successfully.")
             } else {
-                Log.w(TAG, "No debug token found in Intent extra.")
+                Log.w(TAG, "No debug token found in Intent extra; using SDK-generated debug token if enforced.")
             }
 
             FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                 DebugAppCheckProviderFactory.getInstance()
             )
-            AppCheckStatusHolder.update(AppCheckProviderStatus.DEBUG_TOKEN)
+            AppCheckStatusHolder.update(AppCheckProviderStatus.DEBUG_TOKEN, null)
             Log.d(TAG, "DebugAppCheckProviderFactory installed.")
         } else {
             val resId = context.resources.getIdentifier(
@@ -79,18 +89,19 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                     RecaptchaAppCheckProviderFactory.getInstance(recaptchaKey)
                 )
-                AppCheckStatusHolder.update(AppCheckProviderStatus.RECAPTCHA)
+                AppCheckStatusHolder.update(AppCheckProviderStatus.RECAPTCHA, null)
                 Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
             } else {
                 FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                     PlayIntegrityAppCheckProviderFactory.getInstance()
                 )
-                AppCheckStatusHolder.update(AppCheckProviderStatus.PLAY_INTEGRITY)
+                AppCheckStatusHolder.update(AppCheckProviderStatus.PLAY_INTEGRITY, null)
                 Log.d(TAG, "PlayIntegrityAppCheckProviderFactory installed.")
             }
         }
     } catch (e: Exception) {
-        AppCheckStatusHolder.update(AppCheckProviderStatus.NOT_CONFIGURED)
+        val reason = "${e::class.simpleName}: ${e.localizedMessage ?: "App Check init error"}"
+        AppCheckStatusHolder.update(AppCheckProviderStatus.NOT_CONFIGURED, reason)
         Log.e(TAG, "Failed to initialize Firebase App Check", e)
     }
 }

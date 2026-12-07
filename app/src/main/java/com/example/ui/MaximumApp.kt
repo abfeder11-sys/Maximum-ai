@@ -30,6 +30,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -110,6 +111,7 @@ fun MaximumApp(viewModel: MaximumViewModel) {
     val dailyThreeSuggestState by viewModel.dailyThreeSuggestState.collectAsStateWithLifecycle()
     val summaryGenState by viewModel.summaryGenState.collectAsStateWithLifecycle()
     val aiTestState by viewModel.aiTestState.collectAsStateWithLifecycle()
+    val challengeAiError by viewModel.challengeAiError.collectAsStateWithLifecycle()
     val focusTimerState by viewModel.focusTimerState.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val navigateToFocusEvent by viewModel.navigateToFocusEvent.collectAsStateWithLifecycle()
@@ -120,7 +122,12 @@ fun MaximumApp(viewModel: MaximumViewModel) {
 
     LaunchedEffect(statusBanner) {
         statusBanner?.let { msg ->
-            snackbarHostState.showSnackbar(msg)
+            val duration = if ("שגיאה" in msg || "HTTP " in msg || "FIREBASE_" in msg) {
+                SnackbarDuration.Long
+            } else {
+                SnackbarDuration.Short
+            }
+            snackbarHostState.showSnackbar(message = msg, duration = duration)
             viewModel.clearStatusBanner()
         }
     }
@@ -291,6 +298,7 @@ fun MaximumApp(viewModel: MaximumViewModel) {
                                     tasks = allTasks,
                                     challenges = challenges,
                                     breakdownState = breakdownState,
+                                    challengeAiError = challengeAiError,
                                     onAddGoal = viewModel::addGoal,
                                     onUpdateGoal = viewModel::updateGoal,
                                     onToggleGoalCompleted = viewModel::toggleGoalCompleted,
@@ -306,7 +314,8 @@ fun MaximumApp(viewModel: MaximumViewModel) {
                                     onApproveChallenge = viewModel::approveChallenge,
                                     onStopChallenge = viewModel::stopChallenge,
                                     onToggleChallengeToday = viewModel::toggleChallengeToday,
-                                    onDeleteChallenge = viewModel::deleteChallenge
+                                    onDeleteChallenge = viewModel::deleteChallenge,
+                                    onDismissChallengeAiError = viewModel::dismissChallengeAiError
                                 )
                             }
 
@@ -315,6 +324,7 @@ fun MaximumApp(viewModel: MaximumViewModel) {
                                     messages = chatMessages,
                                     activeMode = CoachMode.fromKey(preferences.coachMode),
                                     aiEnabled = preferences.aiEnabled,
+                                    firebaseInitialized = viewModel.isFirebaseReady(),
                                     coachUiState = coachUiState,
                                     isOnline = viewModel.isOnline(),
                                     prefillPrompt = coachPrefillPrompt,
@@ -424,6 +434,7 @@ fun MaximumApp(viewModel: MaximumViewModel) {
                                     preferences = preferences,
                                     firebaseInitialized = firebaseInit,
                                     appCheckStatus = appCheckStatus,
+                                    appCheckLastError = viewModel.getAppCheckLastError(),
                                     aiTestState = aiTestState,
                                     onThemeChange = viewModel::updateThemeMode,
                                     onTextScaleChange = viewModel::updateTextScale,

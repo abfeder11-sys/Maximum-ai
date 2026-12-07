@@ -168,4 +168,32 @@ class ExampleUnitTest {
         val delay = ReminderScheduler.computeDelayUntilNextOccurrence(hour = 8, minute = 30)
         assertTrue(delay in 1_000L..(24L * 60L * 60L * 1000L + 1_000L))
     }
+
+    @Test
+    fun formatAiError_mapsFirebaseAppCheckQuotaAndNetworkErrorsClearly() {
+        val missingMsg = MaximumAiService.formatAiError(
+            IllegalStateException("Default FirebaseApp is not initialized"),
+            firebaseInitialized = false
+        )
+        assertTrue(missingMsg.contains("FIREBASE_NOT_INITIALIZED"))
+        assertTrue(missingMsg.contains("google-services.json"))
+
+        val appCheckMsg = MaximumAiService.formatAiError(
+            RuntimeException("HTTP 403 App Check token is invalid"),
+            firebaseInitialized = true
+        )
+        assertTrue(appCheckMsg.contains("HTTP 403 / APP_CHECK"))
+
+        val quotaMsg = MaximumAiService.formatAiError(
+            RuntimeException("429 RESOURCE_EXHAUSTED quota exceeded"),
+            firebaseInitialized = true
+        )
+        assertTrue(quotaMsg.contains("HTTP 429 / QUOTA_EXCEEDED"))
+
+        val networkMsg = MaximumAiService.formatAiError(
+            java.net.UnknownHostException("firebasevertexai.googleapis.com"),
+            firebaseInitialized = true
+        )
+        assertTrue(networkMsg.contains("NETWORK_ERROR"))
+    }
 }

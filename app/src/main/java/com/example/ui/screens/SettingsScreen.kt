@@ -76,6 +76,7 @@ fun SettingsScreen(
     preferences: UserPreferences,
     firebaseInitialized: Boolean,
     appCheckStatus: AppCheckProviderStatus,
+    appCheckLastError: String?,
     aiTestState: AiTestState,
     onThemeChange: (ThemeMode) -> Unit,
     onTextScaleChange: (TextScaleOption) -> Unit,
@@ -358,6 +359,13 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (!appCheckLastError.isNullOrBlank()) {
+                            Text(
+                                text = appCheckLastError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaxWarning
+                            )
+                        }
                     }
                 }
 
@@ -384,7 +392,22 @@ fun SettingsScreen(
                         Text(aiTestState.message, style = MaterialTheme.typography.bodySmall, color = MaxEmerald)
                     }
                     is AiTestState.Error -> {
-                        Text(aiTestState.message, style = MaterialTheme.typography.bodySmall, color = MaxWarning)
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth().testTag("ai_test_error_card")
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = aiTestState.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                TextButton(onClick = onResetAiTestState) {
+                                    Text("נקה הודעה")
+                                }
+                            }
+                        }
                     }
                     else -> Unit
                 }

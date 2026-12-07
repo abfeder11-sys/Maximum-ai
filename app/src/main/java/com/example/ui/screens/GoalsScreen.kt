@@ -94,6 +94,7 @@ fun GoalsScreen(
     tasks: List<TaskEntity>,
     challenges: List<ChallengeEntity>,
     breakdownState: BreakdownUiState,
+    challengeAiError: String?,
     onAddGoal: (String, String, GoalHorizon, GrowthDomain, String?, TaskPriority, String) -> Unit,
     onUpdateGoal: (GoalEntity) -> Unit,
     onToggleGoalCompleted: (GoalEntity) -> Unit,
@@ -110,6 +111,7 @@ fun GoalsScreen(
     onStopChallenge: (ChallengeEntity) -> Unit,
     onToggleChallengeToday: (ChallengeEntity) -> Unit,
     onDeleteChallenge: (Long) -> Unit,
+    onDismissChallengeAiError: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedHorizon by remember { mutableStateOf<GoalHorizon?>(null) }
@@ -581,6 +583,15 @@ fun GoalsScreen(
             )
         }
         BreakdownUiState.Idle -> Unit
+    }
+
+    challengeAiError?.let { errorMessage ->
+        AlertDialog(
+            onDismissRequest = onDismissChallengeAiError,
+            title = { Text("שגיאה בהצעת אתגר AI") },
+            text = { Text(errorMessage) },
+            confirmButton = { Button(onClick = onDismissChallengeAiError) { Text("הבנתי") } }
+        )
     }
 }
 
