@@ -1,4 +1,11 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.io.File
+import javax.inject.Inject
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.TaskAction
+import org.gradle.process.ExecOperations
 
 plugins {
   alias(libs.plugins.android.application)
@@ -141,4 +148,48 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
+}
+
+abstract class EnsureDebugKeystoreTask : DefaultTask() {
+  @get:Internal
+  abstract val keystoreFile: RegularFileProperty
+
+  @get:Inject
+  abstract val execOperations: ExecOperations
+
+  @TaskAction
+  fun ensureKeystore() {
+    val target = keystoreFile.get().asFile
+    if (target.exists()) return
+    target.parentFile?.mkdirs()
+    val javaHomeBin = File(System.getProperty("java.home"), "bin")
+    val keytoolExe = listOf("keytool", "keytool.exe")
+      .map { File(javaHomeBin, it) }
+      .firstOrNull { it.exists() }
+      ?.absolutePath ?: "keytool"
+    execOperations.exec {
+      commandLine(
+        keytoolExe,
+        "-genkeypair",
+        "-noprompt",
+        "-keystore", target.absolutePath,
+        "-storepass", "android",
+        "-alias", "androiddebugkey",
+        "-keypass", "android",
+        "-keyalg", "RSA",
+        "-keysize", "2048",
+        "-validity", "10000",
+        "-dname", "CN=Android Debug,O=Android,C=US"
+      )
+    }
+  }
+}
+
+val ensureDebugKeystore = tasks.register<EnsureDebugKeystoreTask>("ensureDebugKeystore") {
+  keystoreFile.set(rootProject.layout.projectDirectory.file("debug.keystore"))
+  onlyIf { !keystoreFile.get().asFile.exists() }
+}
+
+tasks.matching { it.name.startsWith("validateSigningDebug") }.configureEach {
+  dependsOn(ensureDebugKeystore)
 }
