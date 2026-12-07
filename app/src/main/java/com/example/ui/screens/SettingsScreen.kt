@@ -52,12 +52,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.BuildConfig
 import com.example.ai.AppCheckProviderStatus
+import com.example.ai.MaximumAiService
+import com.example.ai.diagnoseFirebaseConfig
 import com.example.data.preferences.AppLanguageOption
 import com.example.data.preferences.TextScaleOption
 import com.example.data.preferences.ThemeMode
@@ -67,6 +71,7 @@ import com.example.ui.AiTestState
 import com.example.ui.theme.MaxEmerald
 import com.example.ui.theme.MaxLime
 import com.example.ui.theme.MaxOnLime
+import com.example.ui.theme.MaxSkyBlue
 import com.example.ui.theme.MaxWarning
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -101,7 +106,10 @@ fun SettingsScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
+    val diagnostics = remember(aiTestState, firebaseInitialized) { diagnoseFirebaseConfig(context) }
+    var copiedDebugToken by remember { mutableStateOf(false) }
 
     var pendingReminderAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var pendingBackupPayload by remember { mutableStateOf<Pair<String, BackupPreview>?>(null) }
@@ -349,7 +357,7 @@ fun SettingsScreen(
                         tint = if (firebaseInitialized) MaxEmerald else MaxWarning,
                         modifier = Modifier.size(18.dp)
                     )
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "Firebase: ${if (firebaseInitialized) "מאותחל" else "לא אותחל"} · App Check: ${appCheckStatus.name}",
                             style = MaterialTheme.typography.labelLarge
@@ -359,6 +367,47 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Text(
+                            text = "פרויקט: ${diagnostics.projectId ?: "חסר"} · חבילה: ${diagnostics.packageName}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "מודלים: ${MaximumAiService.PRIMARY_MODEL} (גיבוי: ${MaximumAiService.FALLBACK_MODEL})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (BuildConfig.DEBUG) {
+                            val tokenSecret = diagnostics.debugTokenSecret
+                            if (!tokenSecret.isNullOrBlank()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Debug Token: $tokenSecret",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaxSkyBlue,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            clipboardManager.setText(AnnotatedString(tokenSecret))
+                                            copiedDebugToken = true
+                                        },
+                                        modifier = Modifier.testTag("copy_debug_token_button")
+                                    ) {
+                                        Text(if (copiedDebugToken) "הועתק" else "העתק")
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = "Debug Token ייווצר במכשיר בלחיצה על בדיקת החיבור למטה.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                         if (!appCheckLastError.isNullOrBlank()) {
                             Text(
                                 text = appCheckLastError,

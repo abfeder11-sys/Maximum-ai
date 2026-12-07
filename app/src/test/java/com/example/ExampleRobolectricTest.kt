@@ -51,6 +51,7 @@ class ExampleRobolectricTest {
 
         if (diagnostics.hasGoogleAppId && diagnostics.hasGoogleApiKey) {
             assertTrue("Expected project_id resource from app/google-services.json", diagnostics.hasProjectId)
+            assertEquals("gen-lang-client-0235349105", diagnostics.projectId)
             assertTrue("Expected FirebaseApp to initialize safely", initialized)
             assertTrue(com.example.ai.isFirebaseConfigured(context))
         } else {

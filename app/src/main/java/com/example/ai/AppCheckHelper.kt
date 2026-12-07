@@ -10,6 +10,9 @@ import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeout
+import kotlin.coroutines.resume
 
 private const val TAG = "AppCheckInit"
 
@@ -27,10 +30,19 @@ enum class AppCheckProviderStatus(val labelHe: String) {
 
 data class FirebaseConfigDiagnostics(
     val packageName: String,
+    val projectId: String?,
+    val googleAppId: String?,
     val hasGoogleAppId: Boolean,
     val hasGoogleApiKey: Boolean,
     val hasProjectId: Boolean,
-    val defaultAppInitialized: Boolean
+    val defaultAppInitialized: Boolean,
+    val debugTokenSecret: String? = null
+)
+
+data class AppCheckProbeResult(
+    val success: Boolean,
+    val errorMessage: String? = null,
+    val debugTokenSecret: String? = null
 )
 
 object AppCheckStatusHolder {
@@ -62,18 +74,34 @@ private fun readStringResource(context: Context, name: String): String? {
     }.getOrNull()
 }
 
+fun getDebugAppCheckTokenSecret(context: Context): String? {
+    if (!BuildConfig.DEBUG) return null
+    val appContext = context.applicationContext ?: context
+    return runCatching {
+        val app = FirebaseApp.getInstance()
+        val prefs = appContext.getSharedPreferences(
+            "$DEBUG_STORE_PREFIX${app.persistenceKey}",
+            Context.MODE_PRIVATE
+        )
+        prefs.getString(DEBUG_SECRET_KEY, null)?.takeIf { it.isNotBlank() }
+    }.getOrNull()
+}
+
 fun diagnoseFirebaseConfig(context: Context): FirebaseConfigDiagnostics {
     val appContext = context.applicationContext ?: context
-    val hasAppId = readStringResource(appContext, "google_app_id") != null
-    val hasApiKey = readStringResource(appContext, "google_api_key") != null
-    val hasProjectId = readStringResource(appContext, "project_id") != null
+    val googleAppId = readStringResource(appContext, "google_app_id")
+    val googleApiKey = readStringResource(appContext, "google_api_key")
+    val projectId = readStringResource(appContext, "project_id")
     val initialized = isFirebaseConfigured(appContext)
     return FirebaseConfigDiagnostics(
         packageName = appContext.packageName,
-        hasGoogleAppId = hasAppId,
-        hasGoogleApiKey = hasApiKey,
-        hasProjectId = hasProjectId,
-        defaultAppInitialized = initialized
+        projectId = projectId,
+        googleAppId = googleAppId,
+        hasGoogleAppId = googleAppId != null,
+        hasGoogleApiKey = googleApiKey != null,
+        hasProjectId = projectId != null,
+        defaultAppInitialized = initialized,
+        debugTokenSecret = if (initialized) getDebugAppCheckTokenSecret(appContext) else null
     )
 }
 
@@ -137,6 +165,56 @@ fun ensureFirebaseInitialized(context: Context): Boolean {
         configureAppCheck(appContext, null)
     }
     return ready
+}
+
+suspend fun probeAppCheckToken(context: Context): AppCheckProbeResult {
+    val appContext = context.applicationContext ?: context
+    if (!ensureFirebaseInitialized(appContext)) {
+        return AppCheckProbeResult(
+            success = false,
+            errorMessage = AppCheckStatusHolder.lastError ?: "FIREBASE_NOT_INITIALIZED"
+        )
+    }
+    return runCatching {
+        withTimeout(12_000L) {
+            suspendCancellableCoroutine { cont ->
+                FirebaseAppCheck.getInstance()
+                    .getAppCheckToken(false)
+                    .addOnSuccessListener { token ->
+                        if (cont.isActive) {
+                            val secret = getDebugAppCheckTokenSecret(appContext)
+                            val valid = token.token.isNotBlank()
+                            cont.resume(
+                                AppCheckProbeResult(
+                                    success = valid,
+                                    errorMessage = if (valid) null else "התקבל App Check Token ריק.",
+                                    debugTokenSecret = secret
+                                )
+                            )
+                        }
+                    }
+                    .addOnFailureListener { exc ->
+                        if (cont.isActive) {
+                            val secret = getDebugAppCheckTokenSecret(appContext)
+                            val msg = "${exc::class.simpleName}: ${exc.message ?: exc.localizedMessage ?: "App Check failed"}"
+                            cont.resume(
+                                AppCheckProbeResult(
+                                    success = false,
+                                    errorMessage = msg,
+                                    debugTokenSecret = secret
+                                )
+                            )
+                        }
+                    }
+            }
+        }
+    }.getOrElse { exc ->
+        AppCheckProbeResult(
+            success = false,
+            errorMessage = "${exc::class.simpleName}: ${exc.message ?: "App Check probe failed"}",
+            debugTokenSecret = getDebugAppCheckTokenSecret(appContext)
+        )
+    }
 }
 
 fun configureAppCheck(context: Context, intent: Intent?) {

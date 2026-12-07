@@ -18,12 +18,23 @@ import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.APINotConfiguredException
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.ContentBlockedException
+import com.google.firebase.ai.type.InvalidAPIKeyException
+import com.google.firebase.ai.type.InvalidLocationException
+import com.google.firebase.ai.type.PermissionMissingException
+import com.google.firebase.ai.type.PromptBlockedException
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ResponseStoppedException
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.SerializationException
 import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ServiceConnectionHandshakeFailedException
+import com.google.firebase.ai.type.ServiceDisabledException
 import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.UnsupportedUserLocationException
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
@@ -300,14 +311,26 @@ class MaximumAiService(private val context: Context? = null) {
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) return true
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+        val chain = generateSequence<Throwable>(e) { it.cause }.take(8).toList()
+        if (chain.any {
+                it is ServiceDisabledException ||
+                    it is InvalidAPIKeyException ||
+                    it is APINotConfiguredException ||
+                    it is PermissionMissingException ||
+                    it is UnsupportedUserLocationException ||
+                    it is InvalidLocationException
+            }
+        ) {
+            return false
+        }
+        if (chain.any { it is RequestTimeoutException || it is QuotaExceededException }) return true
+        if (chain.any { it is ServerException }) {
+            val combined = chain.mapNotNull { it.message }.joinToString(" ").lowercase()
+            if ("app check" in combined || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(combined)) {
                 return false
             }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { it in message }
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(combined) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { it in combined }
         }
         return false
     }
@@ -570,12 +593,52 @@ class MaximumAiService(private val context: Context? = null) {
 
     suspend fun testAiConnection(): String {
         requireFirebaseReady()
-        val response = runWithFallback(primaryTestModel, connectionTestModel) { model ->
-            model.generateContent("החזר מילה אחת בלבד: מחובר")
+        val appCheckProbe = context?.let { probeAppCheckToken(it) }
+        var usedModel = PRIMARY_MODEL
+        val response = try {
+            try {
+                withTimeout(PRIMARY_TIMEOUT_MS) {
+                    primaryTestModel.generateContent("החזר מילה אחת בלבד: מחובר")
+                }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                usedModel = FALLBACK_MODEL
+                withTimeout(FALLBACK_TIMEOUT_MS) {
+                    connectionTestModel.generateContent("החזר מילה אחת בלבד: מחובר")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isTransientAiFailure(e)) throw e
+                usedModel = FALLBACK_MODEL
+                withTimeout(FALLBACK_TIMEOUT_MS) {
+                    connectionTestModel.generateContent("החזר מילה אחת בלבד: מחובר")
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val appCheckDetail = buildString {
+                if (appCheckProbe != null && !appCheckProbe.success && !appCheckProbe.errorMessage.isNullOrBlank()) {
+                    append(" | AppCheckProbe: ${appCheckProbe.errorMessage}")
+                }
+                if (appCheckProbe?.debugTokenSecret != null) {
+                    append(" | DebugTokenUUID: ${appCheckProbe.debugTokenSecret}")
+                }
+            }
+            if (appCheckDetail.isNotBlank()) {
+                throw IllegalStateException("${e.message ?: e::class.simpleName}$appCheckDetail", e)
+            }
+            throw e
         }
         val text = response.text?.trim()
         if (text.isNullOrBlank()) throw IllegalStateException("המודל החזיר תשובה ריקה.")
-        return text
+        val appCheckNote = if (appCheckProbe != null && !appCheckProbe.success) {
+            " (הערת App Check: ${appCheckProbe.errorMessage})"
+        } else {
+            ""
+        }
+        return "$text (מודל: $usedModel)$appCheckNote"
     }
 
     private fun extractPartialReplyField(partialJson: String): String? {
@@ -700,21 +763,46 @@ class MaximumAiService(private val context: Context? = null) {
             "שגיאת הגדרה (FIREBASE_NOT_INITIALIZED): Firebase לא אותחל בגרסת APK זו כי קובץ app/google-services.json חסר בעת הבנייה. יש להוסיף את הקובץ (או להגדיר את הסוד GOOGLE_SERVICES_JSON_B64 ב-GitHub Actions) ולבנות מחדש."
 
         fun formatAiError(error: Throwable, firebaseInitialized: Boolean = true): String {
-            val rawMessage = error.message.orEmpty()
-            val lower = rawMessage.lowercase()
+            val chain = generateSequence(error) { it.cause }.take(8).toList()
             val errorType = error::class.simpleName ?: "Error"
-            val detail = rawMessage.takeIf { it.isNotBlank() }?.let { " ($errorType: $it)" } ?: " ($errorType)"
+            val rootCause = chain.lastOrNull()?.takeIf { it !== error }
+            val typeLabel = if (rootCause != null) {
+                "$errorType <- ${rootCause::class.simpleName}"
+            } else {
+                errorType
+            }
+            val messages = chain.mapNotNull { it.message?.trim()?.takeIf { m -> m.isNotBlank() } }.distinct()
+            val rawMessage = messages.joinToString(" | ")
+            val lower = rawMessage.lowercase()
+            val detail = rawMessage.takeIf { it.isNotBlank() }?.let { " ($typeLabel: $it)" } ?: " ($typeLabel)"
 
             return when {
-                rawMessage.startsWith("FIREBASE_NOT_INITIALIZED") -> rawMessage
+                rawMessage.startsWith("FIREBASE_NOT_INITIALIZED") ->
+                    chain.firstNotNullOfOrNull { it.message?.takeIf { m -> m.startsWith("FIREBASE_NOT_INITIALIZED") } }
+                        ?: rawMessage
+
                 !firebaseInitialized || "default firebaseapp is not initialized" in lower || ("firebaseapp" in lower && "not initialized" in lower) ->
                     AppCheckStatusHolder.lastError
                         ?.takeIf { it.startsWith("FIREBASE_NOT_INITIALIZED") }
                         ?: MISSING_FIREBASE_CONFIG_MESSAGE
 
-                "app check" in lower || "attestation" in lower || "firebaseappcheck" in lower ||
+                chain.any { it is ServiceDisabledException } || "service_disabled" in lower || "has not been used in project" in lower || "firebasevertexai.googleapis.com" in lower && "disabled" in lower ->
+                    "שגיאת שירות (SERVICE_DISABLED / 403): שירות Firebase AI Logic API אינו מופעל בפרויקט Firebase שלך. יש להפעיל את Firebase AI Logic (Gemini Developer API) במסוף Firebase ולהמתין כדקה.$detail"
+
+                chain.any { it is APINotConfiguredException } || "api_not_configured" in lower ->
+                    "שגיאת הגדרה (API_NOT_CONFIGURED): שירות Firebase AI Logic טרם הוגדר בפרויקט Firebase.$detail"
+
+                chain.any { it is InvalidAPIKeyException } || "api_key_invalid" in lower || "api key not valid" in lower ->
+                    "שגיאת מפתח API (INVALID_API_KEY): מפתח ה-API בקובץ app/google-services.json אינו תקף או חסום בהגבלות Google Cloud Console.$detail"
+
+                chain.any { it is UnsupportedUserLocationException || it is InvalidLocationException } ->
+                    "שגיאת אזור/מיקום (LOCATION_UNSUPPORTED): שירות Gemini API אינו זמין באזור זה.$detail"
+
+                chain.any { it is PermissionMissingException || it is ServiceConnectionHandshakeFailedException } ||
+                    "app check" in lower || "appcheck" in lower || "app attestation failed" in lower ||
+                    "attestation" in lower || "firebaseappcheck" in lower ||
                     Regex("\\b403\\b").containsMatchIn(lower) || "permission_denied" in lower ->
-                    "שגיאת אימות (HTTP 403 / APP_CHECK): הבקשה נחסמה על ידי Firebase App Check או הרשאות הפרויקט. ב-Debug APK יש לרשום את ה-Debug Token מה-Logcat ב-Firebase Console -> App Check, או להשתמש ב-Release APK חתום עם SHA-256 רשום.$detail"
+                    "שגיאת אימות (HTTP 403 / APP_CHECK): הבקשה נחסמה על ידי Firebase App Check או הרשאות הפרויקט. ב-Debug APK יש לרשום את ה-Debug Token מהמכשיר (מוצג במסך ההגדרות / Logcat) תחת Firebase Console -> App Check -> Apps -> Manage debug tokens, או להשתמש ב-Release APK עם Play Integrity + SHA-256.$detail"
 
                 Regex("\\b401\\b").containsMatchIn(lower) || "unauthenticated" in lower || "api key" in lower || "api_key" in lower ->
                     "שגיאת הרשאה (HTTP 401 / AUTH): מפתח ה-Firebase או הגבלות ה-API של הפרויקט אינם תקינים.$detail"
@@ -725,23 +813,29 @@ class MaximumAiService(private val context: Context? = null) {
                 Regex("\\b400\\b").containsMatchIn(lower) || "invalid_argument" in lower ->
                     "שגיאת בקשה (HTTP 400 / INVALID_ARGUMENT): בקשת המודל נדחתה עקב פרמטר או מודל לא נתמך.$detail"
 
-                error is QuotaExceededException || Regex("\\b429\\b").containsMatchIn(lower) ||
+                chain.any { it is QuotaExceededException } || Regex("\\b429\\b").containsMatchIn(lower) ||
                     "quota" in lower || "resource_exhausted" in lower || "resource exhausted" in lower ->
                     "חריגת מכסה (HTTP 429 / QUOTA_EXCEEDED): מכסת הבקשות של Gemini בפרויקט מוצתה זמנית. נסה שוב בעוד כדקה.$detail"
 
-                error is TimeoutCancellationException || error is RequestTimeoutException ||
-                    error is SocketTimeoutException || Regex("\\b504\\b").containsMatchIn(lower) || "timeout" in lower ->
+                chain.any { it is TimeoutCancellationException || it is RequestTimeoutException || it is SocketTimeoutException } ||
+                    Regex("\\b504\\b").containsMatchIn(lower) || "timeout" in lower || "deadline exceeded" in lower ->
                     "פג זמן ההמתנה (TIMEOUT / 504): שרתי Gemini לא הגיבו בזמן. בדוק את החיבור ונסה שוב.$detail"
 
                 Regex("\\b503\\b").containsMatchIn(lower) || "unavailable" in lower || "overloaded" in lower ->
                     "שירות עמוס (HTTP 503 / UNAVAILABLE): שרתי Gemini עמוסים זמנית. נסה שוב בעוד רגע.$detail"
 
-                error is UnknownHostException || error is ConnectException || error is IOException ||
+                chain.any { it is SerializationException } ->
+                    "שגיאת פענוח תשובה (SERIALIZATION_ERROR): התשובה מ-Gemini לא תאמה למבנה המצופה.$detail"
+
+                chain.any { it is PromptBlockedException || it is ContentBlockedException || it is ResponseStoppedException } ->
+                    "הבקשה או התשובה נעצרה על ידי מסנני הבטיחות/מגבלת הפלט של Gemini.$detail"
+
+                chain.any { it is UnknownHostException || it is ConnectException || it is IOException } ||
                     "unable to resolve host" in lower || "network" in lower ->
                     "שגיאת רשת (NETWORK_ERROR): לא ניתן ליצור קשר עם שרתי Firebase/Gemini. בדוק את חיבור האינטרנט.$detail"
 
                 else ->
-                    "שגיאת חיבור ל-Gemini ($errorType): ${rawMessage.ifBlank { "שגיאה לא מזוהה" }}"
+                    "שגיאת חיבור ל-Gemini ($typeLabel): ${rawMessage.ifBlank { "שגיאה לא מזוהה" }}"
             }
         }
     }

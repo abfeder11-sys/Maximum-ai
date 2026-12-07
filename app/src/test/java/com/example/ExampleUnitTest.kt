@@ -207,6 +207,26 @@ class ExampleUnitTest {
                 firebaseInitialized = true
             )
             assertTrue(notFoundMsg.contains("HTTP 404 / NOT_FOUND"))
+
+            val nestedCauseMsg = MaximumAiService.formatAiError(
+                IllegalStateException("Request failed", RuntimeException("Error returned from API. code: 403 body: App attestation failed")),
+                firebaseInitialized = true
+            )
+            assertTrue(nestedCauseMsg.contains("HTTP 403 / APP_CHECK"))
+            assertTrue(nestedCauseMsg.contains("App attestation failed"))
+
+            val disabledMsg = MaximumAiService.formatAiError(
+                RuntimeException("Firebase AI API has not been used in project gen-lang-client-0235349105"),
+                firebaseInitialized = true
+            )
+            assertTrue(disabledMsg.contains("SERVICE_DISABLED"))
+
+            val invalidKeyMsg = MaximumAiService.formatAiError(
+                RuntimeException("API key not valid"),
+                firebaseInitialized = true
+            )
+            assertTrue(invalidKeyMsg.contains("INVALID_API_KEY"))
+
             assertEquals("gemini-4-hydrogen", MaximumAiService.PRIMARY_MODEL)
             assertEquals("gemini-3.5-flash-lite", MaximumAiService.FALLBACK_MODEL)
         } finally {
