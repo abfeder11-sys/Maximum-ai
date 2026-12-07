@@ -165,43 +165,52 @@ class ExampleUnitTest {
                 startHour = 22, startMinute = 30, endHour = 7, endMinute = 0
             )
         )
-        val delay = ReminderScheduler.computeDelayUntilNextOccurrence(hour = 8, minute = 30)
-        assertTrue(delay in 1_000L..(24L * 60L * 60L * 1000L + 1_000L))
+        val fixedNow = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 7, 8, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val delay = ReminderScheduler.computeDelayUntilNextOccurrence(hour = 8, minute = 30, nowMillis = fixedNow)
+        assertEquals(30L * 60L * 1000L, delay)
     }
 
     @Test
     fun formatAiError_mapsFirebaseAppCheckQuotaAndNetworkErrorsClearly() {
-        val missingMsg = MaximumAiService.formatAiError(
-            IllegalStateException("Default FirebaseApp is not initialized"),
-            firebaseInitialized = false
-        )
-        assertTrue(missingMsg.contains("FIREBASE_NOT_INITIALIZED"))
-        assertTrue(missingMsg.contains("google-services.json"))
+        com.example.ai.AppCheckStatusHolder.reset()
+        try {
+            val missingMsg = MaximumAiService.formatAiError(
+                IllegalStateException("Default FirebaseApp is not initialized"),
+                firebaseInitialized = false
+            )
+            assertTrue(missingMsg.contains("FIREBASE_NOT_INITIALIZED"))
+            assertTrue(missingMsg.contains("google-services.json"))
 
-        val appCheckMsg = MaximumAiService.formatAiError(
-            RuntimeException("HTTP 403 App Check token is invalid"),
-            firebaseInitialized = true
-        )
-        assertTrue(appCheckMsg.contains("HTTP 403 / APP_CHECK"))
+            val appCheckMsg = MaximumAiService.formatAiError(
+                RuntimeException("HTTP 403 App Check token is invalid"),
+                firebaseInitialized = true
+            )
+            assertTrue(appCheckMsg.contains("HTTP 403 / APP_CHECK"))
 
-        val quotaMsg = MaximumAiService.formatAiError(
-            RuntimeException("429 RESOURCE_EXHAUSTED quota exceeded"),
-            firebaseInitialized = true
-        )
-        assertTrue(quotaMsg.contains("HTTP 429 / QUOTA_EXCEEDED"))
+            val quotaMsg = MaximumAiService.formatAiError(
+                RuntimeException("429 RESOURCE_EXHAUSTED quota exceeded"),
+                firebaseInitialized = true
+            )
+            assertTrue(quotaMsg.contains("HTTP 429 / QUOTA_EXCEEDED"))
 
-        val networkMsg = MaximumAiService.formatAiError(
-            java.net.UnknownHostException("firebasevertexai.googleapis.com"),
-            firebaseInitialized = true
-        )
-        assertTrue(networkMsg.contains("NETWORK_ERROR"))
+            val networkMsg = MaximumAiService.formatAiError(
+                java.net.UnknownHostException("firebasevertexai.googleapis.com"),
+                firebaseInitialized = true
+            )
+            assertTrue(networkMsg.contains("NETWORK_ERROR"))
 
-        val notFoundMsg = MaximumAiService.formatAiError(
-            RuntimeException("404 NOT_FOUND model not found"),
-            firebaseInitialized = true
-        )
-        assertTrue(notFoundMsg.contains("HTTP 404 / NOT_FOUND"))
-        assertEquals("gemini-4-hydrogen", MaximumAiService.PRIMARY_MODEL)
-        assertEquals("gemini-3.5-flash-lite", MaximumAiService.FALLBACK_MODEL)
+            val notFoundMsg = MaximumAiService.formatAiError(
+                RuntimeException("404 NOT_FOUND model not found"),
+                firebaseInitialized = true
+            )
+            assertTrue(notFoundMsg.contains("HTTP 404 / NOT_FOUND"))
+            assertEquals("gemini-4-hydrogen", MaximumAiService.PRIMARY_MODEL)
+            assertEquals("gemini-3.5-flash-lite", MaximumAiService.FALLBACK_MODEL)
+        } finally {
+            com.example.ai.AppCheckStatusHolder.reset()
+        }
     }
 }

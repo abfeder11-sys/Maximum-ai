@@ -46,6 +46,11 @@ object AppCheckStatusHolder {
         status = newStatus
         lastError = error
     }
+
+    fun reset() {
+        status = AppCheckProviderStatus.NOT_CONFIGURED
+        lastError = null
+    }
 }
 
 private val firebaseInitLock = Any()

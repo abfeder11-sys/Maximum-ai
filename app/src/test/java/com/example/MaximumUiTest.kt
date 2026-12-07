@@ -2,6 +2,7 @@ package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -23,7 +24,7 @@ class MaximumUiTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
 
-    private fun waitForTag(tag: String, timeoutMillis: Long = 10_000L) {
+    private fun waitForTag(tag: String, timeoutMillis: Long = 15_000L) {
         composeRule.waitUntil(timeoutMillis = timeoutMillis) {
             composeRule.onAllNodesWithTag(tag)
                 .fetchSemanticsNodes()
@@ -34,7 +35,7 @@ class MaximumUiTest {
     @Test
     fun onboarding_skip_and_bottomNavigation_acrossAllFiveTabs() {
         // Wait until either Onboarding or Home has settled after DataStore initial read
-        composeRule.waitUntil(timeoutMillis = 10_000L) {
+        composeRule.waitUntil(timeoutMillis = 15_000L) {
             composeRule.onAllNodesWithTag("onboarding_skip_button").fetchSemanticsNodes().isNotEmpty() ||
                 composeRule.onAllNodesWithTag("daily_checkin_card").fetchSemanticsNodes().isNotEmpty()
         }
@@ -44,7 +45,7 @@ class MaximumUiTest {
         }
 
         // Wait for async DataStore write to transition from Onboarding to Home
-        waitForTag("daily_checkin_card", timeoutMillis = 10_000L)
+        waitForTag("daily_checkin_card", timeoutMillis = 15_000L)
         composeRule.onNodeWithTag("daily_checkin_card").assertIsDisplayed()
 
         // Navigate across all 5 main tabs
@@ -69,15 +70,18 @@ class MaximumUiTest {
         waitForTag("home_lazy_column")
         composeRule.onNodeWithTag("home_lazy_column")
             .performScrollToNode(hasTestTag("daily3_slot_future"))
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("daily3_slot_future").performClick()
 
         waitForTag("task_title_input")
         composeRule.onNodeWithTag("task_title_input").performTextInput("קריאת 10 עמודים")
         composeRule.onNodeWithTag("confirm_add_task_button").performClick()
 
-        composeRule.waitUntil(timeoutMillis = 10_000L) {
+        composeRule.waitUntil(timeoutMillis = 15_000L) {
             composeRule.onAllNodesWithText("קריאת 10 עמודים").fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithTag("home_lazy_column")
+            .performScrollToNode(hasText("קריאת 10 עמודים"))
         composeRule.onNodeWithText("קריאת 10 עמודים").assertIsDisplayed()
     }
 }

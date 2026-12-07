@@ -708,7 +708,9 @@ class MaximumAiService(private val context: Context? = null) {
             return when {
                 rawMessage.startsWith("FIREBASE_NOT_INITIALIZED") -> rawMessage
                 !firebaseInitialized || "default firebaseapp is not initialized" in lower || ("firebaseapp" in lower && "not initialized" in lower) ->
-                    AppCheckStatusHolder.lastError?.takeIf { it.isNotBlank() } ?: MISSING_FIREBASE_CONFIG_MESSAGE
+                    AppCheckStatusHolder.lastError
+                        ?.takeIf { it.startsWith("FIREBASE_NOT_INITIALIZED") }
+                        ?: MISSING_FIREBASE_CONFIG_MESSAGE
 
                 "app check" in lower || "attestation" in lower || "firebaseappcheck" in lower ||
                     Regex("\\b403\\b").containsMatchIn(lower) || "permission_denied" in lower ->
