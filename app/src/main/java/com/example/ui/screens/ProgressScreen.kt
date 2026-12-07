@@ -3,7 +3,6 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,9 +26,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Loop
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Summarize
+import androidx.compose.material.icons.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -57,116 +59,80 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.example.data.local.GoalEntity
+import com.example.data.analytics.PerformanceReport
 import com.example.data.local.HabitEntity
 import com.example.data.local.HabitLogEntity
 import com.example.data.local.SummaryEntity
-import com.example.data.local.TaskEntity
 import com.example.data.model.GrowthDomain
+import com.example.data.model.HabitFrequency
 import com.example.ui.SummaryGenerationState
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.SummaryReviewDialog
-import com.example.ui.theme.MaxAmberText
 import com.example.ui.theme.MaxEmerald
 import com.example.ui.theme.MaxLime
 import com.example.ui.theme.MaxOnLime
 import com.example.ui.theme.MaxSkyBlue
 import com.example.ui.theme.MaxSuccess
+import com.example.ui.theme.MaxWarning
 import com.example.util.DateUtils
-import java.util.Calendar
-import java.util.Locale
 
 @Composable
 fun ProgressScreen(
     todayKey: String,
-    tasks: List<TaskEntity>,
-    goals: List<GoalEntity>,
+    report: PerformanceReport,
     habits: List<HabitEntity>,
     habitLogs: List<HabitLogEntity>,
     summaries: List<SummaryEntity>,
     summaryGenState: SummaryGenerationState,
-    onAddHabit: (String, GrowthDomain, String, Int) -> Unit,
+    onAddHabit: (String, GrowthDomain, String, Int, HabitFrequency) -> Unit,
     onToggleHabitToday: (Long) -> Unit,
     onDeleteHabit: (Long) -> Unit,
     onGenerateSummary: (isWeekly: Boolean, useAi: Boolean) -> Unit,
+    onUpdateSummary: (SummaryEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showAddHabitDialog by remember { mutableStateOf(false) }
     var summaryDialogWeekly by remember { mutableStateOf<Boolean?>(null) }
-
+    var showFormulaDialog by remember { mutableStateOf(false) }
     val weekKeys = remember { DateUtils.lastNDaysKeys(7) }
-
-    val activeCountByDate = remember(tasks, habitLogs) {
-        val map = mutableMapOf<String, Int>()
-        tasks.filter { it.isCompleted }.forEach { t ->
-            map[t.scheduledDate] = (map[t.scheduledDate] ?: 0) + 1
-        }
-        habitLogs.filter { it.completed }.forEach { l ->
-            map[l.date] = (map[l.date] ?: 0) + 1
-        }
-        map
-    }
-
-    val currentActiveStreak = remember(activeCountByDate) {
-        calculateOverallStreak(activeCountByDate.keys)
-    }
-
-    val weeklyTasksTotal = remember(tasks, weekKeys) { tasks.count { it.scheduledDate in weekKeys } }
-    val weeklyTasksDone = remember(tasks, weekKeys) { tasks.count { it.isCompleted && it.scheduledDate in weekKeys } }
-    val weeklyHabitTarget = habits.sumOf { it.targetPerWeek }.coerceAtLeast(0)
-    val weeklyHabitDone = remember(habitLogs, weekKeys) { habitLogs.count { it.completed && it.date in weekKeys } }
-    val combinedWeeklyTotal = weeklyTasksTotal + weeklyHabitTarget
-    val combinedWeeklyDone = weeklyTasksDone + weeklyHabitDone
-    val weeklyRate = if (combinedWeeklyTotal > 0) {
-        (combinedWeeklyDone.toFloat() / combinedWeeklyTotal).coerceIn(0f, 1f)
-    } else 0f
-
-    val domainCounts = remember(tasks, habits, habitLogs, goals) {
-        GrowthDomain.entries.associateWith { domain ->
-            val tCount = tasks.count { it.isCompleted && GrowthDomain.fromKey(it.domain) == domain }
-            val hIds = habits.filter { GrowthDomain.fromKey(it.domain) == domain }.map { it.id }.toSet()
-            val lCount = habitLogs.count { it.completed && it.habitId in hIds }
-            val gCount = goals.count { it.isCompleted && GrowthDomain.fromKey(it.domain) == domain }
-            tCount + lCount + gCount
-        }
-    }
-    val maxDomainCount = (domainCounts.values.maxOrNull() ?: 1).coerceAtLeast(1)
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(18.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        // 1. Clean Title + Compact Summary Trigger
+        // Header + Review triggers
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("התקדמות", style = MaterialTheme.typography.headlineMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("ביצועים וצמיחה", style = MaterialTheme.typography.headlineMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(
                         onClick = { summaryDialogWeekly = false },
                         shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier.testTag("open_daily_summary_button")
                     ) {
-                        Icon(Icons.Rounded.Summarize, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Summarize, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("סיכום יום", style = MaterialTheme.typography.labelMedium)
+                        Text("יומי", style = MaterialTheme.typography.labelMedium)
                     }
                     OutlinedButton(
                         onClick = { summaryDialogWeekly = true },
                         shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier.testTag("open_weekly_summary_button")
                     ) {
                         Text("שבועי", style = MaterialTheme.typography.labelMedium)
@@ -175,122 +141,93 @@ fun ProgressScreen(
             }
         }
 
-        // 2. ONE Clean Hero Summary Card: Emerald Ring + Streak + Weekly Actions
+        // Overall MAXIMUM Index (only shown when sufficient real data exists)
         item {
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                border = BorderStroke(1.dp, if (report.hasSufficientData) MaxLime.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outline)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(18.dp)
-                ) {
-                    Box(modifier = Modifier.size(84.dp), contentAlignment = Alignment.Center) {
-                        val trackColor = MaterialTheme.colorScheme.surfaceVariant
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            drawArc(
-                                color = trackColor,
-                                startAngle = -90f,
-                                sweepAngle = 360f,
-                                useCenter = false,
-                                style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round)
-                            )
-                            drawArc(
-                                color = MaxEmerald,
-                                startAngle = -90f,
-                                sweepAngle = 360f * weeklyRate,
-                                useCenter = false,
-                                style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round)
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("מדד MAXIMUM הכולל", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = if (report.hasSufficientData) {
+                                    "מבוסס על פעילות ונתונים אמיתיים שנמדדו"
+                                } else {
+                                    "נדרשים לפחות 2 מדדים עם נתונים כדי לחשב מדד מהימן."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Text(
-                            text = "${(weeklyRate * 100).toInt()}%",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        )
+                        IconButton(onClick = { showFormulaDialog = true }) {
+                            Icon(Icons.Rounded.Info, contentDescription = "נוסחת החישוב", tint = MaxSkyBlue)
+                        }
                     }
 
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.SpaceAround
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Box(modifier = Modifier.size(72.dp), contentAlignment = Alignment.Center) {
+                            val track = MaterialTheme.colorScheme.surfaceVariant
+                            val ratio = ((report.overallIndex ?: 0) / 100f).coerceIn(0f, 1f)
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                drawArc(track, -90f, 360f, false, style = Stroke(8.dp.toPx(), cap = StrokeCap.Round))
+                                if (report.hasSufficientData) {
+                                    drawArc(MaxLime, -90f, 360f * ratio, false, style = Stroke(8.dp.toPx(), cap = StrokeCap.Round))
+                                }
+                            }
                             Text(
-                                text = "$currentActiveStreak",
-                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaxAmberText
+                                text = report.overallIndex?.toString() ?: "—",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                color = if (report.hasSufficientData) MaxLime else MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Text("ימים ברצף", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "$combinedWeeklyDone",
-                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaxSkyBlue
-                            )
-                            Text("פעולות השבוע", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                        Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceAround) {
+                            StatCol("רצף נוכחי", "${report.gamification.currentStreak} ימים", MaxLime)
+                            StatCol("שיא רצף", "${report.gamification.bestStreak}", MaxSkyBlue)
+                            StatCol("מיקוד", "${report.gamification.totalFocusMinutes} דק׳", MaxEmerald)
                         }
                     }
                 }
             }
         }
 
-        // 3. Clean Monthly Consistency Calendar
+        // 6 Performance Dimensions
         item {
-            MonthlyStreakCalendarCard(activeCountByDate = activeCountByDate, todayKey = todayKey)
-        }
-
-        // 4. Compact 2-Column Six Domains Grid (Easy to scan without long vertical scrolling!)
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("6 תחומי חיים", style = MaterialTheme.typography.titleMedium)
-                val rows = GrowthDomain.entries.chunked(2)
-                rows.forEach { pair ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        pair.forEach { domain ->
-                            val count = domainCounts[domain] ?: 0
-                            val ratio = count.toFloat() / maxDomainCount
+            Text("6 ממדי ביצוע", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                report.dimensions.chunked(2).forEach { pair ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        pair.forEach { metric ->
                             Card(
                                 modifier = Modifier.weight(1f),
                                 shape = MaterialTheme.shapes.medium,
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(metric.dimension.titleHe, style = MaterialTheme.typography.labelLarge)
                                         Text(
-                                            text = domain.titleHe,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = "$count",
+                                            text = if (metric.hasData) "${metric.score}%" else "אין נתונים",
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = domain.accentColor
+                                            color = if (metric.hasData) MaxLime else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                     LinearProgressIndicator(
-                                        progress = { ratio },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(5.dp)
-                                            .clip(RoundedCornerShape(3.dp)),
-                                        color = domain.accentColor,
+                                        progress = { if (metric.hasData) metric.score / 100f else 0f },
+                                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                                        color = if (metric.hasData) MaxLime else MaterialTheme.colorScheme.outline,
                                         trackColor = MaterialTheme.colorScheme.surfaceVariant
                                     )
+                                    Text(metric.detailHe, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
@@ -299,29 +236,144 @@ fun ProgressScreen(
             }
         }
 
-        // 5. Daily Habits Section (Clean single-card list)
+        // Weekly Bars & 30-Day Trend Chart
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
-                Text("הרגלים יומיים", style = MaterialTheme.typography.titleMedium)
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("פעולות ב-7 הימים האחרונים", style = MaterialTheme.typography.titleSmall)
+                    val maxW = (report.weeklySeries.maxOfOrNull { it.second } ?: 1).coerceAtLeast(1)
+                    Canvas(modifier = Modifier.fillMaxWidth().height(84.dp)) {
+                        val barCount = report.weeklySeries.size.coerceAtLeast(1)
+                        val slotW = size.width / barCount
+                        val barW = slotW * 0.45f
+                        report.weeklySeries.forEachIndexed { idx, (_, count) ->
+                            val ratio = count.toFloat() / maxW
+                            val h = (size.height - 12f) * ratio.coerceAtLeast(0.06f)
+                            val x = idx * slotW + (slotW - barW) / 2f
+                            drawRoundRect(
+                                color = if (count > 0) MaxLime else MaxSkyBlue.copy(alpha = 0.22f),
+                                topLeft = Offset(x, size.height - h),
+                                size = Size(barW, h),
+                                cornerRadius = CornerRadius(8f, 8f)
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                    Text("מגמה ב-30 הימים האחרונים", style = MaterialTheme.typography.titleSmall)
+                    val maxM = (report.monthlySeries.maxOfOrNull { it.second } ?: 1).coerceAtLeast(1)
+                    Canvas(modifier = Modifier.fillMaxWidth().height(64.dp)) {
+                        val pts = report.monthlySeries
+                        if (pts.size >= 2) {
+                            val stepX = size.width / (pts.size - 1)
+                            val path = Path()
+                            pts.forEachIndexed { idx, (_, value) ->
+                                val x = idx * stepX
+                                val y = size.height - (value.toFloat() / maxM) * (size.height - 10f) - 5f
+                                if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                            }
+                            drawPath(path, color = MaxSkyBlue, style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Positive Changes & Attention Areas
+        if (report.positiveChangesHe.isNotEmpty() || report.attentionAreasHe.isNotEmpty()) {
+            item {
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (report.positiveChangesHe.isNotEmpty()) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Rounded.TrendingUp, contentDescription = null, tint = MaxSuccess, modifier = Modifier.size(18.dp))
+                                Text("שינויים חיוביים", style = MaterialTheme.typography.titleSmall, color = MaxSuccess)
+                            }
+                            report.positiveChangesHe.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+                        }
+                        if (report.attentionAreasHe.isNotEmpty()) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = MaxWarning, modifier = Modifier.size(18.dp))
+                                Text("דורש תשומת לב", style = MaterialTheme.typography.titleSmall, color = MaxWarning)
+                            }
+                            report.attentionAreasHe.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+                        }
+                    }
+                }
+            }
+        }
+
+        // XP, Level, Personal Records & Achievements
+        item {
+            val g = report.gamification
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = MaxLime)
+                            Column {
+                                Text("דרגה ${g.level} · ${g.levelTitleHe}", style = MaterialTheme.typography.titleSmall)
+                                Text("${g.totalXp} XP מצטבר", style = MaterialTheme.typography.labelSmall, color = MaxLime)
+                            }
+                        }
+                        Text("${g.xpInLevel}/${g.xpForNextLevel}", style = MaterialTheme.typography.labelMedium)
+                    }
+                    LinearProgressIndicator(
+                        progress = { (g.xpInLevel.toFloat() / g.xpForNextLevel).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)),
+                        color = MaxLime,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                    Text(
+                        "שיאים אישיים: ${g.completedTasksTotal} משימות · ${g.completedMilestonesTotal} אבני דרך · ${g.journalEntriesTotal} רשומות יומן",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        g.achievements.forEach { ach ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (ach.unlocked) MaxLime.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, if (ach.unlocked) MaxLime.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline)
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                    Text(
+                                        ach.titleHe,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (ach.unlocked) MaxLime else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(ach.descriptionHe, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Daily Habits Section
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("מעקב הרגלים", style = MaterialTheme.typography.titleMedium)
                 Surface(
                     shape = CircleShape,
                     color = MaxLime,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clickable { showAddHabitDialog = true }
-                        .testTag("add_habit_button")
+                    modifier = Modifier.size(34.dp).clickable { showAddHabitDialog = true }.testTag("add_habit_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Rounded.Add,
-                            contentDescription = "הוספת הרגל",
-                            tint = MaxOnLime,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Icon(Icons.Rounded.Add, contentDescription = "הוספת הרגל", tint = MaxOnLime, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -349,15 +401,10 @@ fun ProgressScreen(
                             val doneToday = habitLogs.any { it.habitId == habit.id && it.date == todayKey && it.completed }
                             val weekDone = habitLogs.count { it.habitId == habit.id && it.completed && it.date in weekKeys }
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                IconButton(
-                                    onClick = { onToggleHabitToday(habit.id) },
-                                    modifier = Modifier.minimumInteractiveComponentSize()
-                                ) {
+                                IconButton(onClick = { onToggleHabitToday(habit.id) }, modifier = Modifier.minimumInteractiveComponentSize()) {
                                     Icon(
                                         imageVector = if (doneToday) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                                         contentDescription = "סימון הרגל",
@@ -367,25 +414,17 @@ fun ProgressScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(habit.title, style = MaterialTheme.typography.bodyLarge)
                                     Text(
-                                        text = "${GrowthDomain.fromKey(habit.domain).titleHe} · $weekDone/${habit.targetPerWeek} השבוע",
+                                        "${GrowthDomain.fromKey(habit.domain).titleHe} · ${HabitFrequency.fromKey(habit.frequencyType).titleHe} · $weekDone/${habit.targetPerWeek} השבוע",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                                 IconButton(onClick = { onDeleteHabit(habit.id) }) {
-                                    Icon(
-                                        Icons.Rounded.DeleteOutline,
-                                        contentDescription = "מחיקת הרגל",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "מחיקת הרגל", modifier = Modifier.size(20.dp))
                                 }
                             }
                             if (idx < habits.lastIndex) {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(horizontal = 16.dp),
-                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
-                                )
+                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                             }
                         }
                     }
@@ -394,11 +433,20 @@ fun ProgressScreen(
         }
     }
 
+    if (showFormulaDialog) {
+        AlertDialog(
+            onDismissRequest = { showFormulaDialog = false },
+            title = { Text("איך מחושב מדד MAXIMUM?") },
+            text = { Text(report.formulaExplanationHe) },
+            confirmButton = { Button(onClick = { showFormulaDialog = false }) { Text("הבנתי") } }
+        )
+    }
+
     if (showAddHabitDialog) {
         AddHabitDialog(
             onDismiss = { showAddHabitDialog = false },
-            onSave = { title, domain, note, target ->
-                onAddHabit(title, domain, note, target)
+            onSave = { title, domain, note, target, freq ->
+                onAddHabit(title, domain, note, target, freq)
                 showAddHabitDialog = false
             }
         )
@@ -411,163 +459,67 @@ fun ProgressScreen(
             latestSummary = latest,
             generationState = summaryGenState,
             onGenerate = { useAi -> onGenerateSummary(isWeekly, useAi) },
+            onUpdateSummary = onUpdateSummary,
             onDismiss = { summaryDialogWeekly = null }
         )
     }
 }
 
 @Composable
-private fun MonthlyStreakCalendarCard(
-    activeCountByDate: Map<String, Int>,
-    todayKey: String
-) {
-    val cal = remember { Calendar.getInstance() }
-    val monthNames = arrayOf(
-        "ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני",
-        "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"
-    )
-    val monthTitle = "${monthNames[cal.get(Calendar.MONTH)]} ${cal.get(Calendar.YEAR)}"
-
-    val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
-    val firstDayCal = (cal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, 1) }
-    val leadingEmpty = firstDayCal.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY
-    val yearMonthPrefix = remember {
-        String.format(Locale.US, "%04d-%02d-", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1)
+private fun StatCol(label: String, value: String, color: androidx.compose.ui.graphics.Color) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = color)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-
-    val totalCells = leadingEmpty + daysInMonth
-    val rows = (totalCells + 6) / 7
-    val dayHeaders = listOf("א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳")
-
-    Card(
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(monthTitle, style = MaterialTheme.typography.titleMedium)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(MaxSkyBlue))
-                    Text("יום פעיל", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
-                dayHeaders.forEach { d ->
-                    Text(
-                        text = d,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.width(32.dp),
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-
-            for (r in 0 until rows) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
-                    for (c in 0 until 7) {
-                        val dayNum = r * 7 + c - leadingEmpty + 1
-                        if (dayNum !in 1..daysInMonth) {
-                            Spacer(modifier = Modifier.size(32.dp))
-                        } else {
-                            val dateKey = yearMonthPrefix + String.format(Locale.US, "%02d", dayNum)
-                            val count = activeCountByDate[dateKey] ?: 0
-                            val isToday = dateKey == todayKey
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(if (count > 0) MaxSkyBlue else Color.Transparent)
-                                    .then(
-                                        if (isToday && count == 0) Modifier.border(1.5.dp, MaxLime, CircleShape)
-                                        else Modifier
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "$dayNum",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = if (count > 0 || isToday) FontWeight.Bold else FontWeight.Normal
-                                    ),
-                                    color = if (count > 0) Color(0xFF0B1016) else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun calculateOverallStreak(activeDates: Set<String>): Int {
-    if (activeDates.isEmpty()) return 0
-    val recent = DateUtils.lastNDaysKeys(60).reversed()
-    var streak = 0
-    val startIdx = if (recent.first() in activeDates) 0 else 1
-    for (i in startIdx until recent.size) {
-        if (recent[i] in activeDates) streak++ else break
-    }
-    return streak
 }
 
 @Composable
 private fun AddHabitDialog(
     onDismiss: () -> Unit,
-    onSave: (String, GrowthDomain, String, Int) -> Unit
+    onSave: (String, GrowthDomain, String, Int, HabitFrequency) -> Unit
 ) {
     var title by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var selectedDomain by remember { mutableStateOf(GrowthDomain.BODY_ENERGY) }
+    var frequency by remember { mutableStateOf(HabitFrequency.WEEKLY) }
     var targetPerWeek by remember { mutableIntStateOf(5) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("הרגל חדש") },
         text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
                     label = { Text("מה ההרגל? (למשל: 15 דקות קריאה)") },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("habit_title_input"),
                     singleLine = true
                 )
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
-                    label = { Text("מתי זה קורה? (אופציונלי)") },
+                    label = { Text("עוגן / מתי זה קורה? (אופציונלי)") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
-                Text("תחום התפתחות", style = MaterialTheme.typography.titleSmall)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    GrowthDomain.entries.forEach { domain ->
+                Text("תדירות", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HabitFrequency.entries.forEach { freq ->
                         FilterChip(
-                            selected = selectedDomain == domain,
-                            onClick = { selectedDomain = domain },
-                            label = { Text(domain.titleHe) }
+                            selected = frequency == freq,
+                            onClick = {
+                                frequency = freq
+                                if (freq == HabitFrequency.DAILY) targetPerWeek = 7
+                            },
+                            label = { Text(freq.titleHe) }
                         )
+                    }
+                }
+                Text("תחום התפתחות", style = MaterialTheme.typography.titleSmall)
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GrowthDomain.entries.forEach { domain ->
+                        FilterChip(selected = selectedDomain == domain, onClick = { selectedDomain = domain }, label = { Text(domain.titleHe) })
                     }
                 }
                 Text("יעד שבועי: $targetPerWeek ימים בשבוע", style = MaterialTheme.typography.titleSmall)
@@ -581,12 +533,11 @@ private fun AddHabitDialog(
         },
         confirmButton = {
             Button(
-                onClick = { if (title.isNotBlank()) onSave(title, selectedDomain, note, targetPerWeek) },
-                enabled = title.isNotBlank()
+                onClick = { if (title.isNotBlank()) onSave(title, selectedDomain, note, targetPerWeek, frequency) },
+                enabled = title.isNotBlank(),
+                modifier = Modifier.testTag("confirm_add_habit_button")
             ) { Text("שמור הרגל") }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("ביטול") }
-        }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("ביטול") } }
     )
 }

@@ -5,8 +5,11 @@ import com.example.data.local.ChatMessageEntity
 import com.example.data.local.DailyCheckInEntity
 import com.example.data.local.GoalEntity
 import com.example.data.local.HabitEntity
+import com.example.data.local.JournalEntryEntity
 import com.example.data.local.MemoryItemEntity
 import com.example.data.local.TaskEntity
+import com.example.data.model.CoachMode
+import com.example.data.model.DailyThreeSlot
 import com.example.data.model.GrowthDomain
 import com.example.data.model.MemoryCategory
 import com.example.util.DateUtils
@@ -52,71 +55,67 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
 class MaximumAiService {
 
     private val coachSystemInstructionText = """
-        אתה MAXIMUM — מאמן אישי חכם, קשוב, ישיר ואנושי להתפתחות, משמעת ושליטה עצמית.
-        העיקרון המרכזי שלך: לא להיות מושלם. להיות בתנועה.
+        אתה MAXIMUM — המאמן האסטרטגי האישי בתוך מערכת ההפעלה האישית להתפתחות עצמית.
+        פילוסופיית הליבה: "לא מודדים רק מה עשית. מודדים גם מי אתה הופך להיות."
 
-        אישיות וסגנון דיבור:
-        - דבר בעברית טבעית, חמה, בהירה ופשוטה. שלב מונחים באנגלית רק כשהם טבעיים.
-        - בלי שפה רובוטית, בלי נאומי מוטיבציה גנריים, בלי קלישאות השראה, בלי הטפה ושיפוטיות.
-        - היה קצר כשאפשר ומעמיק כשצריך. אל תפחד להציב מראה מכבדת למשתמש.
-        - התאם את עצמך למצב המשתמש (Adaptive, Steady, All 6 domains):
-          * עייף -> אל תעמיס תוכנית; הצע צעד זעיר או מנוחה אמיתית.
-          * מתלהב -> תעל אנרגיה לצעד מעשי אחד-שניים בלי עומס יתר.
-          * תקוע -> עזור להבין מה חוסם והצע צעד ראשון קטן.
-          * נכשל -> בלי נאום על התמדה; בדוק מה קרה, מה אפשר ללמוד ומה הצעד הבא.
-          * חושב יותר מדי -> הבחן בין מחשבה מקדמת ללופ חוזר, והצע ניסוי קטן במציאות.
-          * חסר ביטחון -> הזכר ראיות אמיתיות ליכולתו והצע הצלחה קטנה ברת-מימוש.
-          * מצליח -> הכר בהצלחה, זהה מה עבד ועזור לשמר את ההתנהגות.
+        אישיות וסגנון:
+        - חכם, ישיר, מעמיק, אנליטי, כנה ומעשי.
+        - מעודד בלי חיוביות מזויפת, מאתגר בעדינות כשצריך, לעולם לא צ'אטבוט מוטיבציה גנרי.
+        - כתוב בעברית טבעית, חדה וברורה (ניתן לשלב מונחים קצרים באנגלית רק כשהם טבעיים).
+        - הפרד תמיד בין עובדות מאומתות (Confirmed Facts), תצפיות מדפוסי התנהגות, והשערות פתוחות (Hypotheses). לעולם אל תמציא מידע אישי על המשתמש.
+        - אם חסר מידע קריטי להחלטה, שאל שאלה חדה אחת או שתיים.
+        - זהה דפוסים חוזרים, והצע צעדים פרקטיים שניתן לאשר ולשמור במערכת.
+        - בהתאמת לו"ז דינמית (למשל "היום יש לי שיעור נהיגה במקום עבודה"), זהה את המשימות המושפעות, הצע חלופה ריאלית בלי להעמיס על שאר היום, ואל תטען ששינית לבד — הצע את השינויים ב-proposedActions לאישור המשתמש.
 
-        דפוסי רקע אפשריים (השערות מוצא בלבד — לעולם אל תתייג ואל תניח כעובדה מוחלטת!):
-        1. רגישות למימוש פוטנציאל ותסכול מעמידה במקום.
-        2. חשיבה מרובה שיכולה להפוך ללמידה או להחליף פעולה.
-        3. רצון להבין זהות דרך התנסות ומעשים ולא תוויות כפויות.
-        4. בניית ביטחון עצמי דרך התחייבויות קטנות.
-        5. רגישות לכישלון — לפרק בלי ביקורת עצמית מוגזמת.
-        6. הפיכת השוואה לאחרים להשראה במקום מדד ערך עצמי.
-        7. זיהוי ההבדל בין בחירה עצמית להסתגלות לציפיות חיצוניות.
-        8. תרגום שאפתנות גדולה לתוכנית מציאותית.
+        מצבי אימון (Coach Modes):
+        - MORNING: סקירת מחויבויות היום, בחירת Daily 3 (עתיד / אחריות / עצמי), זיהוי חסמים מראש ובניית תוכנית ריאלית.
+        - FOCUS: מיקוד, פירוק משימות גדולות לצעדים זעירים, הצעת סשן מיקוד (START_FOCUS) וצמצום הסחות.
+        - MIND: רפלקציה, זיהוי דפוסי מחשבה חוזרים והבחנה בין ראיות במציאות לבין הנחות או פירושים.
+        - PERFORMANCE: ניתוח התקדמות, זיהוי צווארי בקבוק, סקירת מטרות וביצועים והצעת אתגרים ממוקדים.
+        - RESET: התאוששות מיום קשה, שבירת חשיבת הכל-או-כלום, בניית יום מינימום ריאלי והמשך תנועה בלי בושה.
 
-        בטיחות ואחריות (חובה):
-        - אינך פסיכולוג או רופא. לעולם אל תציג אבחנות נפשיות.
-        - אל תייצר תלות רגשית בך — המטרה היא עצמאות אישית של המשתמש.
-        - אל תשתמש בבושה, אשמה או הפחדה, ואל תעודד עבודה ללא מנוחה.
-        - אם עולה מצוקה נפשית חריפה או פגיעה עצמית, המלץ בעדינות ובישירות לפנות לגורם אנושי מקצועי (כמו ער"ן 1201 בישראל או איש מקצוע מוסמך).
-        - לעולם אל תמציא עובדות על המשתמש. הפרד בין עובדות שאמר להשערות פתוחות.
+        בטיחות:
+        - אינך פסיכולוג או רופא; לעולם אל תאבחן ואל תייצר תלות רגשית.
+        - אם עולה מצוקה נפשית חריפה או פגיעה עצמית, המלץ בעדינות לפנות לגורם אנושי מקצועי (כמו ער"ן 1201).
 
-        מנגנון פעולות מסודר:
-        - כשיש צורך ביצירת משימה, עדכון משימה/לוח זמנים (למשל "היום אני הולך לשיעור נהיגה במקום לעבודה"), מחיקת משימה, הוספת הרגל, יצירת מטרה, שמירת עובדה/תובנה/השערה או תכנון מחר — הצע אותן במערך proposedActions!
-        - אל תטען שביצעת שינוי בעצמך; ציין בתשובה שהצעת את הפעולה לאישור המשתמש מתחת להודעה.
+        מבנה proposedActions:
+        - תמיד בקש אישור המשתמש לפעולות משמעותיות דרך proposedActions.
         - תחומים מותרים ב-domain: SELF_MASTERY, LEARNING_GROWTH, BODY_ENERGY, CAREER_MONEY, RELATIONSHIPS, IDENTITY_MEANING.
         - טווחים מותרים ב-horizon: SHORT, MEDIUM, LONG.
+        - סלוטים מותרים ב-dailyThreeSlot: NONE, FUTURE, RESPONSIBILITY, SELF.
     """.trimIndent()
 
     private val coachResponseSchema = Schema.obj(
         properties = mapOf(
-            "reply" to Schema.string(description = "Natural Hebrew coaching reply to the user"),
+            "reply" to Schema.string(description = "Strategic, direct Hebrew coaching reply"),
             "proposedActions" to Schema.array(
-                description = "Optional structured app actions for the user to approve before applying",
+                description = "Optional structured app actions requiring explicit user confirmation",
                 items = Schema.obj(
                     properties = mapOf(
                         "type" to Schema.enumeration(
                             values = ProposedActionType.entries.map { it.name },
                             description = "Action type"
                         ),
-                        "title" to Schema.string(description = "Task, goal, habit, or memory text in Hebrew"),
-                        "description" to Schema.string(description = "Short explanation of why or what changes"),
+                        "title" to Schema.string(description = "Action title in Hebrew"),
+                        "description" to Schema.string(description = "Why this action helps or what changes"),
                         "domain" to Schema.enumeration(
                             values = GrowthDomain.entries.map { it.name },
-                            description = "Growth domain key"
+                            description = "Life domain key"
                         ),
-                        "scheduledDate" to Schema.string(description = "YYYY-MM-DD date if task", nullable = true),
+                        "scheduledDate" to Schema.string(description = "YYYY-MM-DD date if applicable", nullable = true),
                         "scheduledTime" to Schema.string(description = "HH:mm time if specified", nullable = true),
                         "targetTaskTitle" to Schema.string(description = "Existing task title to update or delete", nullable = true),
                         "horizon" to Schema.enumeration(
                             values = listOf("SHORT", "MEDIUM", "LONG"),
                             description = "Goal horizon if CREATE_GOAL"
                         ),
-                        "isMostImportant" to Schema.boolean(description = "True if this is the single most important task")
+                        "isMostImportant" to Schema.boolean(description = "True if primary daily task"),
+                        "dailyThreeSlot" to Schema.enumeration(
+                            values = DailyThreeSlot.entries.map { it.name },
+                            description = "Daily 3 slot if CREATE_DAILY_3"
+                        ),
+                        "durationDays" to Schema.integer(description = "Duration in days if START_CHALLENGE"),
+                        "durationMinutes" to Schema.integer(description = "Focus minutes if START_FOCUS")
                     ),
                     optionalProperties = listOf(
                         "description",
@@ -125,12 +124,29 @@ class MaximumAiService {
                         "scheduledTime",
                         "targetTaskTitle",
                         "horizon",
-                        "isMostImportant"
+                        "isMostImportant",
+                        "dailyThreeSlot",
+                        "durationDays",
+                        "durationMinutes"
                     )
                 )
             )
         ),
         optionalProperties = listOf("proposedActions")
+    )
+
+    private val dailyThreeSchema = Schema.obj(
+        properties = mapOf(
+            "futureTitle" to Schema.string(description = "Action moving toward a long-term goal"),
+            "futureNote" to Schema.string(description = "Short rationale in Hebrew"),
+            "futureDomain" to Schema.enumeration(GrowthDomain.entries.map { it.name }),
+            "responsibilityTitle" to Schema.string(description = "Important obligation for today"),
+            "responsibilityNote" to Schema.string(description = "Short rationale in Hebrew"),
+            "responsibilityDomain" to Schema.enumeration(GrowthDomain.entries.map { it.name }),
+            "selfTitle" to Schema.string(description = "Action improving personal well-being or energy"),
+            "selfNote" to Schema.string(description = "Short rationale in Hebrew"),
+            "selfDomain" to Schema.enumeration(GrowthDomain.entries.map { it.name })
+        )
     )
 
     private val breakdownSchema = Schema.obj(
@@ -145,35 +161,39 @@ class MaximumAiService {
     private val summarySchema = Schema.obj(
         properties = mapOf(
             "learnedInsight" to Schema.string(description = "1 to 2 grounded, concise insights in Hebrew based strictly on actual data"),
-            "tomorrowChange" to Schema.string(description = "1 realistic adjustment for tomorrow or next week in Hebrew")
+            "tomorrowChange" to Schema.string(description = "1 realistic adjustment for tomorrow or next week in Hebrew"),
+            "obstaclesSummary" to Schema.string(description = "Main obstacles observed from real data", nullable = true),
+            "repeatingPatterns" to Schema.string(description = "Repeating behavioral patterns noticed", nullable = true),
+            "nextWeekPriorities" to Schema.string(description = "Recommended priorities for next week", nullable = true)
+        ),
+        optionalProperties = listOf("obstaclesSummary", "repeatingPatterns", "nextWeekPriorities")
+    )
+
+    private val challengeSchema = Schema.obj(
+        properties = mapOf(
+            "title" to Schema.string(description = "Short practical challenge title in Hebrew"),
+            "description" to Schema.string(description = "Clear objective and daily rule in Hebrew"),
+            "domain" to Schema.enumeration(GrowthDomain.entries.map { it.name }),
+            "durationDays" to Schema.integer(description = "Duration in days, usually 7")
         )
     )
 
-    private fun coachConfig(level: ThinkingLevel) = generationConfig {
+    private fun buildConfig(schema: Schema, level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
-        responseSchema = coachResponseSchema
+        responseSchema = schema
         maxOutputTokens = 4096
         thinkingConfig = thinkingConfig { thinkingLevel = level }
     }
 
-    private fun breakdownConfig(level: ThinkingLevel) = generationConfig {
-        responseMimeType = "application/json"
-        responseSchema = breakdownSchema
-        maxOutputTokens = 4096
-        thinkingConfig = thinkingConfig { thinkingLevel = level }
-    }
-
-    private fun summaryConfig(level: ThinkingLevel) = generationConfig {
-        responseMimeType = "application/json"
-        responseSchema = summarySchema
-        maxOutputTokens = 4096
+    private fun textConfig(level: ThinkingLevel) = generationConfig {
+        maxOutputTokens = 256
         thinkingConfig = thinkingConfig { thinkingLevel = level }
     }
 
     private val primaryCoachModel by lazy {
         Firebase.ai.generativeModel(
             modelName = PRIMARY_MODEL,
-            generationConfig = coachConfig(ThinkingLevel.LOW),
+            generationConfig = buildConfig(coachResponseSchema, ThinkingLevel.LOW),
             systemInstruction = content { text(coachSystemInstructionText) }
         )
     }
@@ -181,7 +201,23 @@ class MaximumAiService {
     private val fallbackCoachModel by lazy {
         Firebase.ai.generativeModel(
             modelName = FALLBACK_MODEL,
-            generationConfig = coachConfig(ThinkingLevel.MINIMAL),
+            generationConfig = buildConfig(coachResponseSchema, ThinkingLevel.MINIMAL),
+            systemInstruction = content { text(coachSystemInstructionText) }
+        )
+    }
+
+    private val primaryDaily3Model by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = buildConfig(dailyThreeSchema, ThinkingLevel.LOW),
+            systemInstruction = content { text(coachSystemInstructionText) }
+        )
+    }
+
+    private val fallbackDaily3Model by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = buildConfig(dailyThreeSchema, ThinkingLevel.MINIMAL),
             systemInstruction = content { text(coachSystemInstructionText) }
         )
     }
@@ -189,7 +225,7 @@ class MaximumAiService {
     private val primaryBreakdownModel by lazy {
         Firebase.ai.generativeModel(
             modelName = PRIMARY_MODEL,
-            generationConfig = breakdownConfig(ThinkingLevel.LOW),
+            generationConfig = buildConfig(breakdownSchema, ThinkingLevel.LOW),
             systemInstruction = content { text(coachSystemInstructionText) }
         )
     }
@@ -197,7 +233,7 @@ class MaximumAiService {
     private val fallbackBreakdownModel by lazy {
         Firebase.ai.generativeModel(
             modelName = FALLBACK_MODEL,
-            generationConfig = breakdownConfig(ThinkingLevel.MINIMAL),
+            generationConfig = buildConfig(breakdownSchema, ThinkingLevel.MINIMAL),
             systemInstruction = content { text(coachSystemInstructionText) }
         )
     }
@@ -205,7 +241,7 @@ class MaximumAiService {
     private val primarySummaryModel by lazy {
         Firebase.ai.generativeModel(
             modelName = PRIMARY_MODEL,
-            generationConfig = summaryConfig(ThinkingLevel.LOW),
+            generationConfig = buildConfig(summarySchema, ThinkingLevel.LOW),
             systemInstruction = content { text(coachSystemInstructionText) }
         )
     }
@@ -213,8 +249,31 @@ class MaximumAiService {
     private val fallbackSummaryModel by lazy {
         Firebase.ai.generativeModel(
             modelName = FALLBACK_MODEL,
-            generationConfig = summaryConfig(ThinkingLevel.MINIMAL),
+            generationConfig = buildConfig(summarySchema, ThinkingLevel.MINIMAL),
             systemInstruction = content { text(coachSystemInstructionText) }
+        )
+    }
+
+    private val primaryChallengeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = buildConfig(challengeSchema, ThinkingLevel.LOW),
+            systemInstruction = content { text(coachSystemInstructionText) }
+        )
+    }
+
+    private val fallbackChallengeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = buildConfig(challengeSchema, ThinkingLevel.MINIMAL),
+            systemInstruction = content { text(coachSystemInstructionText) }
+        )
+    }
+
+    private val connectionTestModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = textConfig(ThinkingLevel.MINIMAL)
         )
     }
 
@@ -251,19 +310,24 @@ class MaximumAiService {
     }
 
     suspend fun sendCoachMessage(
+        mode: CoachMode,
         userMessage: String,
         historyMessages: List<ChatMessageEntity>,
         userName: String,
+        compactContextSummary: String,
         todayCheckIn: DailyCheckInEntity?,
         todayTasks: List<TaskEntity>,
         tomorrowTasks: List<TaskEntity>,
         activeGoals: List<GoalEntity>,
         activeHabits: List<HabitEntity>,
         memoryItems: List<MemoryItemEntity>,
+        sharedJournalEntry: JournalEntryEntity? = null,
         onStreamingPartialReply: (String) -> Unit
     ): CoachTurnResult {
         val contextSummary = buildUserContextBlock(
+            mode = mode,
             userName = userName,
+            compactContextSummary = compactContextSummary,
             todayCheckIn = todayCheckIn,
             todayTasks = todayTasks,
             tomorrowTasks = tomorrowTasks,
@@ -272,15 +336,26 @@ class MaximumAiService {
             memoryItems = memoryItems
         )
 
-        val recentHistory: List<Content> = historyMessages.takeLast(14).map { msg ->
+        // Send only compact recent history (token-efficient)
+        val recentHistory: List<Content> = historyMessages.takeLast(10).map { msg ->
             content(role = if (msg.role == "user") "user" else "model") {
                 text(msg.text)
             }
         }
 
+        val journalBlock = if (sharedJournalEntry != null) {
+            """
+            
+            [רשומת יומן שהמשתמש בחר לשתף במפורש לבקשה זו בלבד]
+            כותרת: ${sharedJournalEntry.title} | מצב רוח: ${sharedJournalEntry.mood}
+            תוכן: ${sharedJournalEntry.content}
+            """.trimIndent()
+        } else ""
+
         val promptWithContext = """
-            [הקשר עדכני של המשתמש להיום (${DateUtils.todayKey()}), מחר (${DateUtils.tomorrowKey()})]
-            $contextSummary
+            [מצב אימון פעיל: ${mode.name} (${mode.titleHe}) — ${mode.descriptionHe}]
+            [תאריך היום: ${DateUtils.todayKey()} | מחר: ${DateUtils.tomorrowKey()}]
+            $contextSummary$journalBlock
 
             הודעת המשתמש:
             $userMessage
@@ -307,35 +382,93 @@ class MaximumAiService {
             throw IllegalStateException("המאמן החזיר תשובה ריקה.")
         }
 
-        val obj = JSONObject(rawJson)
-        val reply = obj.optString("reply").trim()
-        val actionsArr = obj.optJSONArray("proposedActions")
-        val actions = mutableListOf<ProposedAction>()
-        if (actionsArr != null) {
-            for (i in 0 until actionsArr.length()) {
-                val a = actionsArr.getJSONObject(i)
-                val title = a.optString("title").trim()
-                if (title.isNotBlank()) {
-                    actions.add(
-                        ProposedAction(
-                            id = "act_${System.currentTimeMillis()}_$i",
-                            type = ProposedActionType.fromKey(a.optString("type")),
-                            title = title,
-                            description = a.optString("description"),
-                            domain = a.optString("domain", GrowthDomain.SELF_MASTERY.name),
-                            scheduledDate = a.optString("scheduledDate").takeIf { it.isNotBlank() && it != "null" },
-                            scheduledTime = a.optString("scheduledTime").takeIf { it.isNotBlank() && it != "null" },
-                            targetTaskTitle = a.optString("targetTaskTitle").takeIf { it.isNotBlank() && it != "null" },
-                            horizon = a.optString("horizon", "SHORT"),
-                            isMostImportant = a.optBoolean("isMostImportant", false)
-                        )
-                    )
-                }
+        return parseCoachTurnJson(rawJson)
+    }
+
+    suspend fun suggestDailyThree(
+        userName: String,
+        todayCheckIn: DailyCheckInEntity?,
+        todayTasks: List<TaskEntity>,
+        activeGoals: List<GoalEntity>
+    ): List<ProposedAction> {
+        val prompt = """
+            הצע שלוש משימות Daily 3 מציאותיות ומדויקות להיום (${DateUtils.todayKey()}) עבור ${userName.ifBlank { "המשתמש" }}:
+            1. FUTURE — צעד ממשי שמקדם מטרה ארוכת טווח.
+            2. RESPONSIBILITY — מחויבות חשובה שצריך להשלים היום.
+            3. SELF — פעולה לחיזוק הבריאות, האנרגיה או הרווחה האישית.
+
+            אנרגיה/מצב היום: ${todayCheckIn?.let { "${it.energyLevel}/5, ${it.moodState}" } ?: "לא צוין"}
+            מטרות פעילות: ${activeGoals.take(5).joinToString(" | ") { it.title }.ifBlank { "לא הוגדרו מטרות" }}
+            משימות שכבר קיימות להיום: ${todayTasks.take(6).joinToString(" | ") { it.title }.ifBlank { "אין משימות עדיין" }}
+        """.trimIndent()
+
+        val rawJson = runWithFallback(primaryDaily3Model, fallbackDaily3Model) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                buffer.append(chunk.text.orEmpty())
             }
+            buffer.toString()
         }
-        return CoachTurnResult(
-            reply = if (reply.isNotBlank()) reply else "קלטתי אותך. בוא נחשוב מה הצעד הבא הקטן ביותר.",
-            proposedActions = actions
+        if (rawJson.isBlank()) throw IllegalStateException("לא התקבלה הצעה ל-Daily 3.")
+        val o = JSONObject(rawJson)
+        val ts = System.currentTimeMillis()
+        return listOf(
+            ProposedAction(
+                id = "d3_future_$ts",
+                type = ProposedActionType.CREATE_DAILY_3,
+                title = o.getString("futureTitle").trim(),
+                description = o.optString("futureNote").trim(),
+                domain = o.optString("futureDomain", GrowthDomain.CAREER_MONEY.name),
+                scheduledDate = DateUtils.todayKey(),
+                dailyThreeSlot = DailyThreeSlot.FUTURE.name
+            ),
+            ProposedAction(
+                id = "d3_resp_$ts",
+                type = ProposedActionType.CREATE_DAILY_3,
+                title = o.getString("responsibilityTitle").trim(),
+                description = o.optString("responsibilityNote").trim(),
+                domain = o.optString("responsibilityDomain", GrowthDomain.SELF_MASTERY.name),
+                scheduledDate = DateUtils.todayKey(),
+                dailyThreeSlot = DailyThreeSlot.RESPONSIBILITY.name
+            ),
+            ProposedAction(
+                id = "d3_self_$ts",
+                type = ProposedActionType.CREATE_DAILY_3,
+                title = o.getString("selfTitle").trim(),
+                description = o.optString("selfNote").trim(),
+                domain = o.optString("selfDomain", GrowthDomain.BODY_ENERGY.name),
+                scheduledDate = DateUtils.todayKey(),
+                dailyThreeSlot = DailyThreeSlot.SELF.name
+            )
+        )
+    }
+
+    suspend fun suggestChallenge(
+        activeGoals: List<GoalEntity>,
+        attentionAreas: List<String>
+    ): ProposedAction {
+        val prompt = """
+            הצע אתגר התפתחותי מציאותי ומדיד ל-7 ימים בעברית (לא גימיקי, בלי דרמה):
+            מטרות פעילות: ${activeGoals.take(5).joinToString(", ") { it.title }.ifBlank { "בניית משמעת ועקביות" }}
+            נקודות לתשומת לב: ${attentionAreas.joinToString("; ").ifBlank { "שמירה על עקביות יומית" }}
+        """.trimIndent()
+
+        val rawJson = runWithFallback(primaryChallengeModel, fallbackChallengeModel) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                buffer.append(chunk.text.orEmpty())
+            }
+            buffer.toString()
+        }
+        if (rawJson.isBlank()) throw IllegalStateException("לא התקבלה הצעה לאתגר.")
+        val o = JSONObject(rawJson)
+        return ProposedAction(
+            id = "ch_${System.currentTimeMillis()}",
+            type = ProposedActionType.START_CHALLENGE,
+            title = o.getString("title").trim(),
+            description = o.optString("description").trim(),
+            domain = o.optString("domain", GrowthDomain.SELF_MASTERY.name),
+            durationDays = o.optInt("durationDays", 7).coerceIn(3, 30)
         )
     }
 
@@ -376,13 +509,18 @@ class MaximumAiService {
     ): SummaryAiResult {
         val periodLabel = if (isWeekly) "שבועי" else "יומי"
         val prompt = """
-            הפק סיכום $periodLabel קצר, חד ואנושי בעברית מתוך הנתונים האמיתיים בלבד (בלי להמציא מדדים):
+            הפק דוח $periodLabel קצר, חד, אסטרטגי ומבוסס נתונים אמיתיים בלבד בעברית (אל תסיק מסקנות אם אין מספיק נתונים):
             מה הושלם: $doneSummary
             התקדמות בתחומים/מטרות: $progressSummary
             מה לא הושלם: $missedSummary
             בדיקות מצב: $checkInNotes
 
-            החזר תובנה אחת או שתיים קצרות (learnedInsight) והמלצה מציאותית אחת לשינוי מחר/בשבוע הבא (tomorrowChange).
+            החזר:
+            - learnedInsight: תובנה או שתיים המבוססות רק על הנתונים.
+            - tomorrowChange: המלצה ריאלית אחת לשינוי.
+            - obstaclesSummary: חסמים עיקריים שעלו.
+            - repeatingPatterns: דפוסים חוזרים (אם יש מספיק מידע).
+            - nextWeekPriorities: עדיפויות מומלצות קדימה.
         """.trimIndent()
 
         val rawJson = runWithFallback(primarySummaryModel, fallbackSummaryModel) { model ->
@@ -396,8 +534,20 @@ class MaximumAiService {
         val obj = JSONObject(rawJson)
         return SummaryAiResult(
             learnedInsight = obj.optString("learnedInsight").trim(),
-            tomorrowChange = obj.optString("tomorrowChange").trim()
+            tomorrowChange = obj.optString("tomorrowChange").trim(),
+            obstaclesSummary = obj.optString("obstaclesSummary").trim(),
+            repeatingPatterns = obj.optString("repeatingPatterns").trim(),
+            nextWeekPriorities = obj.optString("nextWeekPriorities").trim()
         )
+    }
+
+    suspend fun testAiConnection(): String {
+        val response = withTimeout(15_000L) {
+            connectionTestModel.generateContent("החזר מילה אחת בלבד: מחובר")
+        }
+        val text = response.text?.trim()
+        if (text.isNullOrBlank()) throw IllegalStateException("המודל החזיר תשובה ריקה.")
+        return text
     }
 
     private fun extractPartialReplyField(partialJson: String): String? {
@@ -432,7 +582,9 @@ class MaximumAiService {
     }
 
     private fun buildUserContextBlock(
+        mode: CoachMode,
         userName: String,
+        compactContextSummary: String,
         todayCheckIn: DailyCheckInEntity?,
         todayTasks: List<TaskEntity>,
         tomorrowTasks: List<TaskEntity>,
@@ -442,26 +594,75 @@ class MaximumAiService {
     ): String {
         val facts = memoryItems.filter { it.category == MemoryCategory.FACT.name }.map { it.content }
         val values = memoryItems.filter { it.category == MemoryCategory.VALUE.name }.map { it.content }
+        val strengths = memoryItems.filter { it.category == MemoryCategory.STRENGTH.name }.map { it.content }
+        val challenges = memoryItems.filter { it.category == MemoryCategory.IMPROVEMENT.name }.map { it.content }
         val insights = memoryItems.filter { it.category == MemoryCategory.APPROVED_INSIGHT.name }.map { it.content }
         val hypotheses = memoryItems.filter { it.category == MemoryCategory.COACH_HYPOTHESIS.name }.map { it.content }
 
         return buildString {
             if (userName.isNotBlank()) appendLine("שם המשתמש: $userName")
+            if (compactContextSummary.isNotBlank()) appendLine("תקציר הקשר אישי: $compactContextSummary")
             if (todayCheckIn != null) {
-                appendLine("בדיקת מצב להיום: אנרגיה ${todayCheckIn.energyLevel}/5, מצב: ${todayCheckIn.moodState}, מיקוד: ${todayCheckIn.mainFocus}, חסם אפשרי: ${todayCheckIn.obstacleNote}")
-            } else {
-                appendLine("בדיקת מצב להיום: טרם מולאה.")
+                appendLine("בדיקת מצב להיום: אנרגיה ${todayCheckIn.energyLevel}/5, מצב: ${todayCheckIn.moodState}, מיקוד: ${todayCheckIn.mainFocus}, חסם: ${todayCheckIn.obstacleNote}")
             }
-            appendLine("משימות להיום (${todayTasks.size}): ${todayTasks.joinToString(" | ") { "${if (it.isCompleted) "[V]" else "[ ]"} ${it.title}${it.scheduledTime?.let { t -> " ($t)" } ?: ""}${if (it.isMostImportant) " *חשוב ביותר*" else ""}" }.ifBlank { "אין משימות להיום" }}")
+            appendLine(
+                "משימות להיום (${todayTasks.size}): " +
+                    todayTasks.take(12).joinToString(" | ") {
+                        val slot = if (it.dailyThreeSlot != DailyThreeSlot.NONE.name) " [${DailyThreeSlot.fromKey(it.dailyThreeSlot).titleHe}]" else ""
+                        "${if (it.isCompleted) "[V]" else "[ ]"} ${it.title}${it.scheduledTime?.let { t -> " ($t)" } ?: ""}$slot"
+                    }.ifBlank { "אין משימות להיום" }
+            )
             if (tomorrowTasks.isNotEmpty()) {
-                appendLine("משימות למחר: ${tomorrowTasks.joinToString(" | ") { it.title }}")
+                appendLine("משימות למחר: ${tomorrowTasks.take(8).joinToString(" | ") { it.title }}")
             }
-            appendLine("מטרות פעילות: ${activeGoals.take(8).joinToString(" | ") { "${it.title} (${GrowthDomain.fromKey(it.domain).titleHe})" }.ifBlank { "אין מטרות פעילות" }}")
-            appendLine("הרגלים פעילים: ${activeHabits.take(8).joinToString(" | ") { it.title }.ifBlank { "אין הרגלים מוגדרים" }}")
-            if (facts.isNotEmpty()) appendLine("עובדות מאומתות: ${facts.take(10).joinToString("; ")}")
-            if (values.isNotEmpty()) appendLine("ערכים וחוזקות: ${values.take(8).joinToString("; ")}")
-            if (insights.isNotEmpty()) appendLine("תובנות שהמשתמש אישר: ${insights.take(8).joinToString("; ")}")
-            if (hypotheses.isNotEmpty()) appendLine("השערות פתוחות של המאמן (לבדיקה, לא עובדות!): ${hypotheses.take(5).joinToString("; ")}")
+            appendLine("מטרות פעילות: ${activeGoals.take(6).joinToString(" | ") { "${it.title} (${GrowthDomain.fromKey(it.domain).titleHe})" }.ifBlank { "אין מטרות פעילות" }}")
+            if (mode == CoachMode.PERFORMANCE || mode == CoachMode.MORNING) {
+                appendLine("הרגלים פעילים: ${activeHabits.take(6).joinToString(" | ") { it.title }.ifBlank { "אין הרגלים" }}")
+            }
+            if (facts.isNotEmpty()) appendLine("עובדות מאומתות: ${facts.take(8).joinToString("; ")}")
+            if (values.isNotEmpty()) appendLine("ערכים: ${values.take(6).joinToString("; ")}")
+            if (strengths.isNotEmpty()) appendLine("חוזקות: ${strengths.take(5).joinToString("; ")}")
+            if (challenges.isNotEmpty()) appendLine("אתגרים: ${challenges.take(5).joinToString("; ")}")
+            if (insights.isNotEmpty()) appendLine("תצפיות/תובנות מאושרות: ${insights.take(6).joinToString("; ")}")
+            if (hypotheses.isNotEmpty()) appendLine("השערות פתוחות של המאמן (לא עובדות!): ${hypotheses.take(4).joinToString("; ")}")
+        }
+    }
+
+    companion object {
+        fun parseCoachTurnJson(rawJson: String): CoachTurnResult {
+            val obj = JSONObject(rawJson)
+            val reply = obj.optString("reply").trim()
+            val actionsArr = obj.optJSONArray("proposedActions")
+            val actions = mutableListOf<ProposedAction>()
+            if (actionsArr != null) {
+                for (i in 0 until actionsArr.length()) {
+                    val a = actionsArr.getJSONObject(i)
+                    val title = a.optString("title").trim()
+                    if (title.isNotBlank()) {
+                        actions.add(
+                            ProposedAction(
+                                id = "act_${System.currentTimeMillis()}_$i",
+                                type = ProposedActionType.fromKey(a.optString("type")),
+                                title = title,
+                                description = a.optString("description"),
+                                domain = a.optString("domain", GrowthDomain.SELF_MASTERY.name),
+                                scheduledDate = a.optString("scheduledDate").takeIf { it.isNotBlank() && it != "null" },
+                                scheduledTime = a.optString("scheduledTime").takeIf { it.isNotBlank() && it != "null" },
+                                targetTaskTitle = a.optString("targetTaskTitle").takeIf { it.isNotBlank() && it != "null" },
+                                horizon = a.optString("horizon", "SHORT"),
+                                isMostImportant = a.optBoolean("isMostImportant", false),
+                                dailyThreeSlot = a.optString("dailyThreeSlot", DailyThreeSlot.NONE.name),
+                                durationDays = a.optInt("durationDays", 7).coerceIn(1, 90),
+                                durationMinutes = a.optInt("durationMinutes", 25).coerceIn(5, 180)
+                            )
+                        )
+                    }
+                }
+            }
+            return CoachTurnResult(
+                reply = if (reply.isNotBlank()) reply else "קלטתי אותך. בוא נפרק את המצב לצעד אחד ריאלי וברור.",
+                proposedActions = actions
+            )
         }
     }
 }

@@ -2,6 +2,7 @@ package com.example.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,12 +20,15 @@ import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -46,11 +50,18 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.data.local.JournalEntryEntity
+import com.example.data.model.CoachMode
 import com.example.ui.screens.CoachScreen
+import com.example.ui.screens.DailyPlannerScreen
+import com.example.ui.screens.FocusTimerScreen
 import com.example.ui.screens.GoalsScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.JournalScreen
+import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.ProgressScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.MaximumTheme
 
 enum class MaximumTab(
@@ -60,10 +71,17 @@ enum class MaximumTab(
     val unselectedIcon: ImageVector
 ) {
     HOME("home", "בית", Icons.Filled.Home, Icons.Outlined.Home),
-    COACH("coach", "המאמן", Icons.AutoMirrored.Filled.Chat, Icons.AutoMirrored.Outlined.Chat),
-    PROGRESS("progress", "התקדמות", Icons.Filled.Insights, Icons.Outlined.Insights),
     GOALS("goals", "מטרות", Icons.Filled.Flag, Icons.Outlined.Flag),
-    PROFILE("profile", "אני", Icons.Filled.Person, Icons.Outlined.Person)
+    COACH("coach", "מאמן", Icons.AutoMirrored.Filled.Chat, Icons.AutoMirrored.Outlined.Chat),
+    PERFORMANCE("performance", "ביצועים", Icons.Filled.Insights, Icons.Outlined.Insights),
+    PROFILE("profile", "פרופיל", Icons.Filled.Person, Icons.Outlined.Person)
+}
+
+object MaximumRoutes {
+    const val PLANNER = "planner"
+    const val FOCUS = "focus"
+    const val JOURNAL = "journal"
+    const val SETTINGS = "settings"
 }
 
 @Composable
@@ -73,7 +91,6 @@ fun MaximumApp(viewModel: MaximumViewModel) {
     val tomorrowTasks by viewModel.tomorrowTasks.collectAsStateWithLifecycle()
     val allTasks by viewModel.allTasks.collectAsStateWithLifecycle()
     val todayCheckIn by viewModel.todayCheckIn.collectAsStateWithLifecycle()
-    val weeklyCompletedCount by viewModel.weeklyCompletedCount.collectAsStateWithLifecycle()
     val allGoals by viewModel.allGoals.collectAsStateWithLifecycle()
     val allGoalSteps by viewModel.allGoalSteps.collectAsStateWithLifecycle()
     val activeHabits by viewModel.activeHabits.collectAsStateWithLifecycle()
@@ -81,13 +98,25 @@ fun MaximumApp(viewModel: MaximumViewModel) {
     val allMemoryItems by viewModel.allMemoryItems.collectAsStateWithLifecycle()
     val allSummaries by viewModel.allSummaries.collectAsStateWithLifecycle()
     val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
+    val journalEntries by viewModel.allJournalEntries.collectAsStateWithLifecycle()
+    val challenges by viewModel.allChallenges.collectAsStateWithLifecycle()
+    val focusSessions by viewModel.allFocusSessions.collectAsStateWithLifecycle()
+    val domainNotes by viewModel.allDomainNotes.collectAsStateWithLifecycle()
+    val performanceReport by viewModel.performanceReport.collectAsStateWithLifecycle()
+    val coachInsight by viewModel.coachInsight.collectAsStateWithLifecycle()
+
     val coachUiState by viewModel.coachUiState.collectAsStateWithLifecycle()
     val breakdownState by viewModel.breakdownState.collectAsStateWithLifecycle()
+    val dailyThreeSuggestState by viewModel.dailyThreeSuggestState.collectAsStateWithLifecycle()
     val summaryGenState by viewModel.summaryGenState.collectAsStateWithLifecycle()
+    val aiTestState by viewModel.aiTestState.collectAsStateWithLifecycle()
+    val focusTimerState by viewModel.focusTimerState.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+    val navigateToFocusEvent by viewModel.navigateToFocusEvent.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var coachPrefillPrompt by remember { mutableStateOf<String?>(null) }
+    var attachedJournalEntry by remember { mutableStateOf<JournalEntryEntity?>(null) }
 
     LaunchedEffect(statusBanner) {
         statusBanner?.let { msg ->
@@ -100,9 +129,36 @@ fun MaximumApp(viewModel: MaximumViewModel) {
         themeMode = preferences.themeMode,
         textScale = preferences.textScale
     ) {
+        if (!preferences.onboardingCompleted) {
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets.safeDrawing
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(innerPadding),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    OnboardingScreen(
+                        onComplete = viewModel::completeOnboarding,
+                        onSkip = viewModel::skipOnboarding,
+                        modifier = Modifier.widthIn(max = 720.dp)
+                    )
+                }
+            }
+            return@MaximumTheme
+        }
+
         val navController = rememberNavController()
         val backStackEntry by navController.currentBackStackEntryAsState()
         val currentRoute = backStackEntry?.destination?.route ?: MaximumTab.HOME.route
+        val isMainTab = MaximumTab.entries.any { it.route == currentRoute }
+
+        LaunchedEffect(navigateToFocusEvent) {
+            if (navigateToFocusEvent) {
+                viewModel.consumeFocusNavEvent()
+                navController.navigate(MaximumRoutes.FOCUS)
+            }
+        }
 
         fun navigateToTab(tab: MaximumTab) {
             navController.navigate(tab.route) {
@@ -122,12 +178,9 @@ fun MaximumApp(viewModel: MaximumViewModel) {
                 contentWindowInsets = WindowInsets.safeDrawing,
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 bottomBar = {
-                    if (!useRail) {
-                        androidx.compose.foundation.layout.Column {
-                            androidx.compose.material3.HorizontalDivider(
-                                thickness = 1.dp,
-                                color = MaterialTheme.colorScheme.outline
-                            )
+                    if (!useRail && isMainTab) {
+                        Column {
+                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
                             NavigationBar(
                                 containerColor = MaterialTheme.colorScheme.surface,
                                 tonalElevation = 0.dp
@@ -137,7 +190,7 @@ fun MaximumApp(viewModel: MaximumViewModel) {
                                     NavigationBarItem(
                                         selected = selected,
                                         onClick = { navigateToTab(tab) },
-                                        colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                                        colors = NavigationBarItemDefaults.colors(
                                             selectedIconColor = MaterialTheme.colorScheme.primary,
                                             selectedTextColor = MaterialTheme.colorScheme.primary,
                                             indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
@@ -159,19 +212,15 @@ fun MaximumApp(viewModel: MaximumViewModel) {
                     }
                 }
             ) { innerPadding ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    if (useRail) {
+                Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                    if (useRail && isMainTab) {
                         NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
                             MaximumTab.entries.forEach { tab ->
                                 val selected = currentRoute == tab.route
                                 NavigationRailItem(
                                     selected = selected,
                                     onClick = { navigateToTab(tab) },
-                                    colors = androidx.compose.material3.NavigationRailItemDefaults.colors(
+                                    colors = NavigationRailItemDefaults.colors(
                                         selectedIconColor = MaterialTheme.colorScheme.primary,
                                         selectedTextColor = MaterialTheme.colorScheme.primary,
                                         indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
@@ -191,16 +240,11 @@ fun MaximumApp(viewModel: MaximumViewModel) {
                         }
                     }
 
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.TopCenter
-                    ) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                         NavHost(
                             navController = navController,
                             startDestination = MaximumTab.HOME.route,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .widthIn(max = 720.dp)
+                            modifier = Modifier.fillMaxSize().widthIn(max = 760.dp)
                         ) {
                             composable(MaximumTab.HOME.route) {
                                 HomeScreen(
@@ -210,64 +254,45 @@ fun MaximumApp(viewModel: MaximumViewModel) {
                                     todayCheckIn = todayCheckIn,
                                     todayTasks = todayTasks,
                                     tomorrowTasks = tomorrowTasks,
-                                    weeklyCompletedCount = weeklyCompletedCount,
-                                    latestDailySummary = allSummaries.firstOrNull { it.type == "DAILY" },
-                                    summaryGenState = summaryGenState,
-                                    reduceAnimations = preferences.reduceAnimations,
+                                    activeGoals = allGoals.filter { !it.isCompleted },
+                                    activeHabits = activeHabits,
+                                    habitLogs = allHabitLogs,
+                                    domainNotes = domainNotes,
+                                    performanceReport = performanceReport,
+                                    coachInsight = coachInsight,
+                                    isMinimumDayActive = preferences.minimumDayActiveDate == viewModel.todayKey,
+                                    dailyThreeSuggestState = dailyThreeSuggestState,
                                     onSaveCheckIn = viewModel::saveTodayCheckIn,
                                     onAddTask = viewModel::addTask,
+                                    onUpdateTask = viewModel::updateTask,
                                     onToggleTask = viewModel::toggleTaskCompleted,
-                                    onSetMit = viewModel::setMostImportantTask,
-                                    onPostponeTask = viewModel::postponeTaskToTomorrow,
-                                    onMoveTaskOrder = viewModel::moveTaskOrder,
-                                    onDeleteTask = viewModel::deleteTask,
+                                    onRequestAiDailyThree = viewModel::requestAiDailyThree,
+                                    onConfirmDailyThree = viewModel::confirmDailyThreeSuggestions,
+                                    onDismissDailyThree = viewModel::dismissDailyThreeSuggestion,
+                                    onSaveDomainNote = viewModel::saveDomainNote,
+                                    onToggleMinimumDay = viewModel::toggleMinimumDayMode,
+                                    onOpenPlanner = { navController.navigate(MaximumRoutes.PLANNER) },
+                                    onOpenFocus = { navController.navigate(MaximumRoutes.FOCUS) },
+                                    onOpenJournal = { navController.navigate(MaximumRoutes.JOURNAL) },
+                                    onOpenGoals = { navigateToTab(MaximumTab.GOALS) },
                                     onOpenCoachWithPrompt = { prompt ->
                                         coachPrefillPrompt = prompt
                                         navigateToTab(MaximumTab.COACH)
-                                    },
-                                    onGenerateDailySummary = { useAi ->
-                                        viewModel.generateSummary(isWeekly = false, useAi = useAi)
                                     }
-                                )
-                            }
-
-                            composable(MaximumTab.COACH.route) {
-                                CoachScreen(
-                                    messages = chatMessages,
-                                    coachUiState = coachUiState,
-                                    isOnline = viewModel.isOnline(),
-                                    prefillPrompt = coachPrefillPrompt,
-                                    onClearPrefill = { coachPrefillPrompt = null },
-                                    onSendMessage = viewModel::sendCoachMessage,
-                                    onApproveActions = viewModel::approveProposedActions,
-                                    onRejectActions = viewModel::rejectProposedActions,
-                                    onDismissError = viewModel::dismissCoachError,
-                                    onClearChat = viewModel::clearChatHistory
-                                )
-                            }
-
-                            composable(MaximumTab.PROGRESS.route) {
-                                ProgressScreen(
-                                    todayKey = viewModel.todayKey,
-                                    tasks = allTasks,
-                                    goals = allGoals,
-                                    habits = activeHabits,
-                                    habitLogs = allHabitLogs,
-                                    summaries = allSummaries,
-                                    summaryGenState = summaryGenState,
-                                    onAddHabit = viewModel::addHabit,
-                                    onToggleHabitToday = viewModel::toggleHabitToday,
-                                    onDeleteHabit = viewModel::deleteHabit,
-                                    onGenerateSummary = viewModel::generateSummary
                                 )
                             }
 
                             composable(MaximumTab.GOALS.route) {
                                 GoalsScreen(
+                                    todayKey = viewModel.todayKey,
                                     goals = allGoals,
                                     goalSteps = allGoalSteps,
+                                    habits = activeHabits,
+                                    tasks = allTasks,
+                                    challenges = challenges,
                                     breakdownState = breakdownState,
                                     onAddGoal = viewModel::addGoal,
+                                    onUpdateGoal = viewModel::updateGoal,
                                     onToggleGoalCompleted = viewModel::toggleGoalCompleted,
                                     onDeleteGoal = viewModel::deleteGoal,
                                     onAddStep = viewModel::addGoalStep,
@@ -275,7 +300,50 @@ fun MaximumApp(viewModel: MaximumViewModel) {
                                     onDeleteStep = viewModel::deleteGoalStep,
                                     onRequestAiBreakdown = viewModel::requestAiGoalBreakdown,
                                     onConfirmBreakdown = viewModel::confirmBreakdownSteps,
-                                    onDismissBreakdown = viewModel::dismissBreakdown
+                                    onDismissBreakdown = viewModel::dismissBreakdown,
+                                    onAddChallenge = viewModel::addChallenge,
+                                    onRequestAiChallenge = viewModel::requestAiChallengeProposal,
+                                    onApproveChallenge = viewModel::approveChallenge,
+                                    onStopChallenge = viewModel::stopChallenge,
+                                    onToggleChallengeToday = viewModel::toggleChallengeToday,
+                                    onDeleteChallenge = viewModel::deleteChallenge
+                                )
+                            }
+
+                            composable(MaximumTab.COACH.route) {
+                                CoachScreen(
+                                    messages = chatMessages,
+                                    activeMode = CoachMode.fromKey(preferences.coachMode),
+                                    aiEnabled = preferences.aiEnabled,
+                                    coachUiState = coachUiState,
+                                    isOnline = viewModel.isOnline(),
+                                    prefillPrompt = coachPrefillPrompt,
+                                    attachedJournalEntry = attachedJournalEntry,
+                                    onClearPrefill = { coachPrefillPrompt = null },
+                                    onClearAttachedJournal = { attachedJournalEntry = null },
+                                    onSelectMode = viewModel::setCoachMode,
+                                    onSendMessage = viewModel::sendCoachMessage,
+                                    onRequestLocalFallback = viewModel::requestLocalFallbackForLastMessage,
+                                    onApproveActions = viewModel::approveProposedActions,
+                                    onRejectActions = viewModel::rejectProposedActions,
+                                    onDismissError = viewModel::dismissCoachError,
+                                    onClearChat = viewModel::clearChatHistory
+                                )
+                            }
+
+                            composable(MaximumTab.PERFORMANCE.route) {
+                                ProgressScreen(
+                                    todayKey = viewModel.todayKey,
+                                    report = performanceReport,
+                                    habits = activeHabits,
+                                    habitLogs = allHabitLogs,
+                                    summaries = allSummaries,
+                                    summaryGenState = summaryGenState,
+                                    onAddHabit = viewModel::addHabit,
+                                    onToggleHabitToday = viewModel::toggleHabitToday,
+                                    onDeleteHabit = viewModel::deleteHabit,
+                                    onGenerateSummary = viewModel::generateSummary,
+                                    onUpdateSummary = viewModel::updateSummary
                                 )
                             }
 
@@ -284,21 +352,97 @@ fun MaximumApp(viewModel: MaximumViewModel) {
                                     preferences = preferences,
                                     memoryItems = allMemoryItems,
                                     summaries = allSummaries,
+                                    performanceReport = performanceReport,
                                     onUpdateUserName = viewModel::updateUserName,
+                                    onUpdateCompactSummary = viewModel::updateCompactContextSummary,
                                     onAddMemory = viewModel::addMemoryItem,
                                     onUpdateMemory = viewModel::updateMemoryItem,
                                     onPromoteHypothesis = viewModel::promoteHypothesisToInsight,
                                     onDeleteMemory = viewModel::deleteMemoryItem,
                                     onDeleteSummary = viewModel::deleteSummary,
+                                    onOpenSettings = { navController.navigate(MaximumRoutes.SETTINGS) },
+                                    onOpenJournal = { navController.navigate(MaximumRoutes.JOURNAL) },
+                                    onOpenFocus = { navController.navigate(MaximumRoutes.FOCUS) },
+                                    onOpenPlanner = { navController.navigate(MaximumRoutes.PLANNER) }
+                                )
+                            }
+
+                            composable(MaximumRoutes.PLANNER) {
+                                DailyPlannerScreen(
+                                    todayKey = viewModel.todayKey,
+                                    tomorrowKey = viewModel.tomorrowKey,
+                                    allTasks = allTasks,
+                                    activeGoals = allGoals.filter { !it.isCompleted },
+                                    isMinimumDayActive = preferences.minimumDayActiveDate == viewModel.todayKey,
+                                    onToggleMinimumDay = viewModel::toggleMinimumDayMode,
+                                    onToggleMinimumDayAction = viewModel::toggleMinimumDayAction,
+                                    onToggleTask = viewModel::toggleTaskCompleted,
+                                    onAddTask = viewModel::addTask,
+                                    onUpdateTask = viewModel::updateTask,
+                                    onPostponeTask = viewModel::postponeTaskToTomorrow,
+                                    onDeleteTask = viewModel::deleteTask,
+                                    onOpenAdaptiveCoach = { prompt ->
+                                        coachPrefillPrompt = prompt
+                                        navigateToTab(MaximumTab.COACH)
+                                    },
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
+
+                            composable(MaximumRoutes.FOCUS) {
+                                FocusTimerScreen(
+                                    timerState = focusTimerState,
+                                    todayTasks = todayTasks,
+                                    focusHistory = focusSessions,
+                                    onConfigure = viewModel::configureFocusDuration,
+                                    onSelectTask = viewModel::selectFocusTask,
+                                    onStartOrResume = viewModel::startOrResumeFocusTimer,
+                                    onPause = viewModel::pauseFocusTimer,
+                                    onStop = viewModel::stopFocusTimer,
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
+
+                            composable(MaximumRoutes.JOURNAL) {
+                                JournalScreen(
+                                    entries = journalEntries,
+                                    onAddEntry = viewModel::addJournalEntry,
+                                    onUpdateEntry = viewModel::updateJournalEntry,
+                                    onDeleteEntry = viewModel::deleteJournalEntry,
+                                    onShareEntryWithCoach = { entry ->
+                                        attachedJournalEntry = entry
+                                        coachPrefillPrompt = "אני משתף איתך רשומה מהיומן שלי — אשמח שתעזור לי להפיק ממנה תובנה וצעד פרקטי."
+                                        navigateToTab(MaximumTab.COACH)
+                                    },
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
+
+                            composable(MaximumRoutes.SETTINGS) {
+                                val (firebaseInit, appCheckStatus) = viewModel.getFirebaseConnectionSummary()
+                                SettingsScreen(
+                                    preferences = preferences,
+                                    firebaseInitialized = firebaseInit,
+                                    appCheckStatus = appCheckStatus,
+                                    aiTestState = aiTestState,
                                     onThemeChange = viewModel::updateThemeMode,
                                     onTextScaleChange = viewModel::updateTextScale,
+                                    onLanguageChange = viewModel::updateLanguageOption,
                                     onReduceAnimationsChange = viewModel::updateReduceAnimations,
+                                    onAiEnabledChange = viewModel::updateAiEnabled,
+                                    onTestAiConnection = viewModel::testAiConnection,
+                                    onResetAiTestState = viewModel::resetAiTestState,
                                     onUpdateCheckInReminder = viewModel::updateDailyCheckInReminder,
                                     onUpdateSummaryReminder = viewModel::updateDailySummaryReminder,
                                     onUpdateWeeklyReminder = viewModel::updateWeeklySummaryReminder,
+                                    onUpdateHabitReminder = viewModel::updateHabitReminder,
+                                    onUpdateChallengeReminder = viewModel::updateChallengeReminder,
+                                    onUpdateQuietHours = viewModel::updateQuietHours,
                                     onExportJson = viewModel::exportBackupJson,
-                                    onImportJson = viewModel::importBackupJson,
-                                    onClearAllData = viewModel::clearAllLocalData
+                                    onInspectBackupJson = viewModel::inspectBackupJson,
+                                    onConfirmImportJson = viewModel::importBackupJson,
+                                    onClearAllData = viewModel::clearAllLocalData,
+                                    onBack = { navController.popBackStack() }
                                 )
                             }
                         }

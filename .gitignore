@@ -22,6 +22,7 @@ signing.properties
 # Environment & local secrets
 .env
 .env.*
+.dev.vars
 !.env.example
 
 # Signing keys, keystores & credentials
@@ -37,6 +38,16 @@ debug.keystore.base64
 my-upload-key.jks
 *service-account*.json
 *firebase-adminsdk*.json
+google-services-private.json
+
+# Local databases & private backups
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*maximum_backup*.json
+*.backup.json
 
 # Build outputs, APKs & AABs
 .build-outputs/
@@ -52,4 +63,5 @@ public/assets/aistudio/
 *.bak
 *.tmp
 *~
+
 

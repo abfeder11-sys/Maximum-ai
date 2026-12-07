@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -43,14 +42,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.local.DailyCheckInEntity
+import com.example.data.local.GoalEntity
 import com.example.data.local.SummaryEntity
+import com.example.data.local.TaskEntity
+import com.example.data.model.DailyThreeSlot
 import com.example.data.model.GrowthDomain
+import com.example.data.model.TaskPriority
 import com.example.ui.SummaryGenerationState
 
 @Composable
@@ -58,7 +59,7 @@ fun DomainTag(domain: GrowthDomain, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(8.dp),
-        color = domain.accentColor.copy(alpha = 0.12f)
+        color = domain.accentColor.copy(alpha = 0.14f)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -131,7 +132,7 @@ fun EmptyStateCard(
             Icon(
                 imageVector = icon,
                 contentDescription = title,
-                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
                 modifier = Modifier.size(36.dp)
             )
             Spacer(modifier = Modifier.height(10.dp))
@@ -204,7 +205,6 @@ fun DailyCheckInDialog(
                     onValueChange = { focus = it },
                     label = { Text("מה הדבר החשוב ביותר שתרצה לקדם?") },
                     modifier = Modifier.fillMaxWidth(),
-                    singleLine = false,
                     maxLines = 2
                 )
                 OutlinedTextField(
@@ -212,7 +212,6 @@ fun DailyCheckInDialog(
                     onValueChange = { obstacle = it },
                     label = { Text("מה עלול להפריע היום? (אופציונלי)") },
                     modifier = Modifier.fillMaxWidth(),
-                    singleLine = false,
                     maxLines = 2
                 )
             }
@@ -232,10 +231,12 @@ fun DailyCheckInDialog(
 }
 
 @Composable
-fun AddTaskDialog(
-    defaultDateLabel: String,
+fun TaskEditorDialog(
+    initialTask: TaskEntity? = null,
     defaultScheduledDate: String,
     tomorrowDate: String,
+    defaultSlot: DailyThreeSlot = DailyThreeSlot.NONE,
+    activeGoals: List<GoalEntity> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (
         title: String,
@@ -245,21 +246,47 @@ fun AddTaskDialog(
         scheduledTime: String?,
         isMostImportant: Boolean,
         isRecurring: Boolean,
-        reminderTime: String?
+        reminderTime: String?,
+        dailyThreeSlot: DailyThreeSlot,
+        priority: TaskPriority,
+        estimatedMinutes: Int,
+        deadlineDate: String?,
+        goalId: Long?,
+        isMinimumDayAction: Boolean
     ) -> Unit
 ) {
-    var title by remember { mutableStateOf("") }
-    var notes by remember { mutableStateOf("") }
-    var selectedDomain by remember { mutableStateOf(GrowthDomain.SELF_MASTERY) }
-    var forTomorrow by remember { mutableStateOf(defaultDateLabel == "מחר") }
-    var scheduledTime by remember { mutableStateOf("") }
-    var reminderTime by remember { mutableStateOf("") }
-    var isMit by remember { mutableStateOf(false) }
-    var isRecurring by remember { mutableStateOf(false) }
+    var title by remember(initialTask) { mutableStateOf(initialTask?.title.orEmpty()) }
+    var notes by remember(initialTask) { mutableStateOf(initialTask?.notes.orEmpty()) }
+    var selectedDomain by remember(initialTask) {
+        mutableStateOf(GrowthDomain.fromKey(initialTask?.domain))
+    }
+    var scheduledDate by remember(initialTask, defaultScheduledDate) {
+        mutableStateOf(initialTask?.scheduledDate ?: defaultScheduledDate)
+    }
+    var scheduledTime by remember(initialTask) { mutableStateOf(initialTask?.scheduledTime.orEmpty()) }
+    var reminderTime by remember(initialTask) { mutableStateOf(initialTask?.reminderTime.orEmpty()) }
+    var deadlineDate by remember(initialTask) { mutableStateOf(initialTask?.deadlineDate.orEmpty()) }
+    var isMit by remember(initialTask) { mutableStateOf(initialTask?.isMostImportant ?: false) }
+    var isRecurring by remember(initialTask) { mutableStateOf(initialTask?.isRecurring ?: false) }
+    var isMinDay by remember(initialTask) { mutableStateOf(initialTask?.isMinimumDayAction ?: false) }
+    var selectedSlot by remember(initialTask, defaultSlot) {
+        mutableStateOf(
+            initialTask?.let { DailyThreeSlot.fromKey(it.dailyThreeSlot) } ?: defaultSlot
+        )
+    }
+    var selectedPriority by remember(initialTask) {
+        mutableStateOf(
+            initialTask?.let { TaskPriority.fromKey(it.priority) } ?: TaskPriority.MEDIUM
+        )
+    }
+    var estimatedMinutes by remember(initialTask) {
+        mutableIntStateOf(initialTask?.estimatedMinutes ?: 25)
+    }
+    var selectedGoalId by remember(initialTask) { mutableStateOf(initialTask?.goalId) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("משימה חדשה") },
+        title = { Text(if (initialTask == null) "משימה חדשה" else "עריכת משימה") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -268,7 +295,7 @@ fun AddTaskDialog(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("מה הצעד הבא?") },
+                    label = { Text("מה הפעולה?") },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("task_title_input"),
@@ -277,10 +304,36 @@ fun AddTaskDialog(
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
-                    label = { Text("הערה קצרה (אופציונלי)") },
+                    label = { Text("הערה / פירוט (אופציונלי)") },
                     modifier = Modifier.fillMaxWidth(),
                     maxLines = 2
                 )
+
+                Text("שיוך ל-Daily 3", style = MaterialTheme.typography.titleSmall)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    DailyThreeSlot.entries.forEach { slot ->
+                        FilterChip(
+                            selected = selectedSlot == slot,
+                            onClick = { selectedSlot = slot },
+                            label = { Text(slot.titleHe) }
+                        )
+                    }
+                }
+
+                Text("עדיפות", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TaskPriority.entries.forEach { p ->
+                        FilterChip(
+                            selected = selectedPriority == p,
+                            onClick = { selectedPriority = p },
+                            label = { Text(p.titleHe) }
+                        )
+                    }
+                }
+
                 Text("תחום התפתחות", style = MaterialTheme.typography.titleSmall)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -294,32 +347,73 @@ fun AddTaskDialog(
                         )
                     }
                 }
+
+                Text("תאריך מתוכנן", style = MaterialTheme.typography.titleSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
-                        selected = !forTomorrow,
-                        onClick = { forTomorrow = false },
-                        label = { Text("להיום") }
+                        selected = scheduledDate == defaultScheduledDate,
+                        onClick = { scheduledDate = defaultScheduledDate },
+                        label = { Text("היום") }
                     )
                     FilterChip(
-                        selected = forTomorrow,
-                        onClick = { forTomorrow = true },
-                        label = { Text("למחר") }
+                        selected = scheduledDate == tomorrowDate,
+                        onClick = { scheduledDate = tomorrowDate },
+                        label = { Text("מחר") }
                     )
                 }
+
                 OutlinedTextField(
                     value = scheduledTime,
                     onValueChange = { scheduledTime = it },
-                    label = { Text("שעה מתוכננת (למשל 18:30, לא חובה)") },
+                    label = { Text("שעה מתוכננת (למשל 18:30)") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
+
+                Text("משך משוער: $estimatedMinutes דקות", style = MaterialTheme.typography.titleSmall)
+                Slider(
+                    value = estimatedMinutes.toFloat(),
+                    onValueChange = { estimatedMinutes = ((it / 5f).toInt() * 5).coerceIn(5, 180) },
+                    valueRange = 5f..120f
+                )
+
+                OutlinedTextField(
+                    value = deadlineDate,
+                    onValueChange = { deadlineDate = it },
+                    label = { Text("תאריך יעד / דדליין (למשל 2026-12-31, לא חובה)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+
                 OutlinedTextField(
                     value = reminderTime,
                     onValueChange = { reminderTime = it },
-                    label = { Text("שעת תזכורת עדינה (למשל 18:15, לא חובה)") },
+                    label = { Text("תזכורת בשעה (למשל 18:15, לא חובה)") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
+
+                if (activeGoals.isNotEmpty()) {
+                    Text("קישור למטרה", style = MaterialTheme.typography.titleSmall)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedGoalId == null,
+                            onClick = { selectedGoalId = null },
+                            label = { Text("ללא") }
+                        )
+                        activeGoals.take(5).forEach { goal ->
+                            FilterChip(
+                                selected = selectedGoalId == goal.id,
+                                onClick = { selectedGoalId = goal.id },
+                                label = { Text(goal.title.take(18)) }
+                            )
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -333,7 +427,15 @@ fun AddTaskDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("משימה קבועה", style = MaterialTheme.typography.bodyMedium)
+                    Text("פעולת יום מינימום", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = isMinDay, onCheckedChange = { isMinDay = it })
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("משימה קבועה (חוזרת)", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = isRecurring, onCheckedChange = { isRecurring = it })
                 }
             }
@@ -346,18 +448,24 @@ fun AddTaskDialog(
                             title,
                             notes,
                             selectedDomain,
-                            if (forTomorrow) tomorrowDate else defaultScheduledDate,
+                            scheduledDate,
                             scheduledTime.trim().ifBlank { null },
                             isMit,
                             isRecurring,
-                            reminderTime.trim().ifBlank { null }
+                            reminderTime.trim().ifBlank { null },
+                            selectedSlot,
+                            selectedPriority,
+                            estimatedMinutes,
+                            deadlineDate.trim().ifBlank { null },
+                            selectedGoalId,
+                            isMinDay
                         )
                     }
                 },
                 enabled = title.isNotBlank(),
                 modifier = Modifier.testTag("confirm_add_task_button")
             ) {
-                Text("הוסף משימה")
+                Text(if (initialTask == null) "הוסף משימה" else "שמור שינויים")
             }
         },
         dismissButton = {
@@ -372,8 +480,16 @@ fun SummaryReviewDialog(
     latestSummary: SummaryEntity?,
     generationState: SummaryGenerationState,
     onGenerate: (useAi: Boolean) -> Unit,
+    onUpdateSummary: (SummaryEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var editingMode by remember(latestSummary) { mutableStateOf(false) }
+    var editLearned by remember(latestSummary) { mutableStateOf(latestSummary?.learnedInsight.orEmpty()) }
+    var editObstacles by remember(latestSummary) { mutableStateOf(latestSummary?.obstaclesSummary.orEmpty()) }
+    var editPatterns by remember(latestSummary) { mutableStateOf(latestSummary?.repeatingPatterns.orEmpty()) }
+    var editNextChange by remember(latestSummary) { mutableStateOf(latestSummary?.tomorrowChange.orEmpty()) }
+    var editPriorities by remember(latestSummary) { mutableStateOf(latestSummary?.nextWeekPriorities.orEmpty()) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -382,7 +498,7 @@ fun SummaryReviewDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(if (isWeekly) "סיכום שבועי" else "סיכום יום")
+                Text(if (isWeekly) "סקירה שבועית" else "סיכום יום")
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Rounded.Close, contentDescription = "סגירה")
                 }
@@ -391,7 +507,7 @@ fun SummaryReviewDialog(
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (generationState is SummaryGenerationState.Loading) {
                     Row(
@@ -399,7 +515,7 @@ fun SummaryReviewDialog(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        Text("המאמן מנסח תובנות קצרות מהנתונים שלך...")
+                        Text("המאמן מנתח את הנתונים האמיתיים מהתקופה...")
                     }
                 }
                 if (generationState is SummaryGenerationState.Error) {
@@ -411,17 +527,91 @@ fun SummaryReviewDialog(
                 }
 
                 if (latestSummary != null) {
-                    SummaryField("מה עשיתי", latestSummary.doneSummary)
-                    SummaryField("במה התקדמתי", latestSummary.progressSummary)
-                    SummaryField("מה לא הספקתי", latestSummary.missedSummary)
-                    SummaryField("מה למדתי (1–2 תובנות)", latestSummary.learnedInsight)
-                    SummaryField(
-                        if (isWeekly) "מה כדאי לשנות בשבוע הבא" else "מה כדאי לשנות מחר",
-                        latestSummary.tomorrowChange
-                    )
+                    if (!editingMode) {
+                        SummaryField("מה הושג", latestSummary.doneSummary)
+                        SummaryField("תחומי התקדמות וחסרים", latestSummary.progressSummary)
+                        SummaryField("מה לא הושלם", latestSummary.missedSummary)
+                        if (latestSummary.obstaclesSummary.isNotBlank()) {
+                            SummaryField("חסמים שזוהו", latestSummary.obstaclesSummary)
+                        }
+                        if (latestSummary.repeatingPatterns.isNotBlank()) {
+                            SummaryField("דפוסים חוזרים", latestSummary.repeatingPatterns)
+                        }
+                        SummaryField("מה למדנו (תובנות)", latestSummary.learnedInsight)
+                        SummaryField(
+                            if (isWeekly) "התאמות לשבוע הבא" else "מה כדאי לשנות מחר",
+                            latestSummary.tomorrowChange
+                        )
+                        if (latestSummary.nextWeekPriorities.isNotBlank()) {
+                            SummaryField("עדיפויות להמשך", latestSummary.nextWeekPriorities)
+                        }
+                        TextButton(onClick = {
+                            editLearned = latestSummary.learnedInsight
+                            editObstacles = latestSummary.obstaclesSummary
+                            editPatterns = latestSummary.repeatingPatterns
+                            editNextChange = latestSummary.tomorrowChange
+                            editPriorities = latestSummary.nextWeekPriorities
+                            editingMode = true
+                        }) {
+                            Text("ערוך והתאם את הסיכום")
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = editLearned,
+                            onValueChange = { editLearned = it },
+                            label = { Text("מה למדתי / הישגים") },
+                            modifier = Modifier.fillMaxWidth(),
+                            maxLines = 3
+                        )
+                        OutlinedTextField(
+                            value = editObstacles,
+                            onValueChange = { editObstacles = it },
+                            label = { Text("חסמים") },
+                            modifier = Modifier.fillMaxWidth(),
+                            maxLines = 2
+                        )
+                        OutlinedTextField(
+                            value = editPatterns,
+                            onValueChange = { editPatterns = it },
+                            label = { Text("דפוסים חוזרים") },
+                            modifier = Modifier.fillMaxWidth(),
+                            maxLines = 2
+                        )
+                        OutlinedTextField(
+                            value = editNextChange,
+                            onValueChange = { editNextChange = it },
+                            label = { Text("שינוי או התאמה להמשך") },
+                            modifier = Modifier.fillMaxWidth(),
+                            maxLines = 2
+                        )
+                        OutlinedTextField(
+                            value = editPriorities,
+                            onValueChange = { editPriorities = it },
+                            label = { Text("עדיפויות לתקופה הבאה") },
+                            modifier = Modifier.fillMaxWidth(),
+                            maxLines = 2
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = {
+                                onUpdateSummary(
+                                    latestSummary.copy(
+                                        learnedInsight = editLearned,
+                                        obstaclesSummary = editObstacles,
+                                        repeatingPatterns = editPatterns,
+                                        tomorrowChange = editNextChange,
+                                        nextWeekPriorities = editPriorities
+                                    )
+                                )
+                                editingMode = false
+                            }) {
+                                Text("שמור עריכה")
+                            }
+                            TextButton(onClick = { editingMode = false }) { Text("ביטול") }
+                        }
+                    }
                 } else {
                     Text(
-                        text = "לחץ כדי להפיק סיכום מתוך המשימות, ההרגלים ובדיקות המצב האמיתיות שלך.",
+                        text = "הפק סקירה מתוך המשימות, ההרגלים, סשני המיקוד ובדיקות המצב האמיתיות שלך.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -446,7 +636,7 @@ fun SummaryReviewDialog(
             ) {
                 Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("סיכום מקומי מהיר")
+                Text("סקירה מקומית")
             }
         }
     )

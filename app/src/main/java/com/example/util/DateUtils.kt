@@ -79,4 +79,21 @@ object DateUtils {
         }
         return if (name.isNotBlank()) "$base, $name" else base
     }
+
+    fun epochToDateKey(epochMs: Long): String = isoFormat.format(java.util.Date(epochMs))
+
+    fun formatDateTimeHe(epochMs: Long): String {
+        val fmt = SimpleDateFormat("dd/MM/yyyy · HH:mm", Locale.US)
+        return fmt.format(java.util.Date(epochMs))
+    }
+
+    fun daysBetween(startDateKey: String, endDateKey: String): Int {
+        return try {
+            val d1 = isoFormat.parse(startDateKey)?.time ?: return 0
+            val d2 = isoFormat.parse(endDateKey)?.time ?: return 0
+            ((d2 - d1) / (24L * 60L * 60L * 1000L)).toInt()
+        } catch (_: Exception) {
+            0
+        }
+    }
 }

@@ -7,6 +7,7 @@ import com.example.BuildConfig
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
+import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
 
 private const val TAG = "AppCheckInit"
@@ -16,10 +17,32 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
+enum class AppCheckProviderStatus(val labelHe: String) {
+    DEBUG_TOKEN("App Check במצב פיתוח (Debug Provider)"),
+    PLAY_INTEGRITY("Play Integrity מופעל"),
+    RECAPTCHA("reCAPTCHA Enterprise מופעל"),
+    NOT_CONFIGURED("Firebase טרם אותחל")
+}
+
+object AppCheckStatusHolder {
+    @Volatile
+    var status: AppCheckProviderStatus = AppCheckProviderStatus.NOT_CONFIGURED
+        private set
+
+    fun update(newStatus: AppCheckProviderStatus) {
+        status = newStatus
+    }
+}
+
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
         if (FirebaseApp.getApps(context).isEmpty()) {
             FirebaseApp.initializeApp(context)
+        }
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            AppCheckStatusHolder.update(AppCheckProviderStatus.NOT_CONFIGURED)
+            Log.w(TAG, "FirebaseApp could not be initialized (google-services.json may be unconfigured).")
+            return
         }
 
         if (BuildConfig.DEBUG) {
@@ -31,6 +54,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     "$DEBUG_STORE_PREFIX$persistenceKey",
                     Context.MODE_PRIVATE
                 )
+                // Synchronous commit() is required before DebugAppCheckProviderFactory reads it
                 prefs.edit()
                     .putString(DEBUG_SECRET_KEY, debugToken)
                     .commit()
@@ -42,6 +66,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                 DebugAppCheckProviderFactory.getInstance()
             )
+            AppCheckStatusHolder.update(AppCheckProviderStatus.DEBUG_TOKEN)
             Log.d(TAG, "DebugAppCheckProviderFactory installed.")
         } else {
             val resId = context.resources.getIdentifier(
@@ -49,21 +74,23 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 "string",
                 context.packageName
             )
-            if (resId != 0) {
-                val siteKey = context.getString(resId)
-                if (siteKey.isNotBlank()) {
-                    FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                        RecaptchaAppCheckProviderFactory.getInstance(siteKey)
-                    )
-                    Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
-                } else {
-                    Log.e(TAG, "recaptcha_site_key resource string is blank.")
-                }
+            val recaptchaKey = if (resId != 0) context.getString(resId) else ""
+            if (recaptchaKey.isNotBlank()) {
+                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                    RecaptchaAppCheckProviderFactory.getInstance(recaptchaKey)
+                )
+                AppCheckStatusHolder.update(AppCheckProviderStatus.RECAPTCHA)
+                Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
             } else {
-                Log.e(TAG, "recaptcha_site_key string resource not found in package.")
+                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                    PlayIntegrityAppCheckProviderFactory.getInstance()
+                )
+                AppCheckStatusHolder.update(AppCheckProviderStatus.PLAY_INTEGRITY)
+                Log.d(TAG, "PlayIntegrityAppCheckProviderFactory installed.")
             }
         }
     } catch (e: Exception) {
+        AppCheckStatusHolder.update(AppCheckProviderStatus.NOT_CONFIGURED)
         Log.e(TAG, "Failed to initialize Firebase App Check", e)
     }
 }

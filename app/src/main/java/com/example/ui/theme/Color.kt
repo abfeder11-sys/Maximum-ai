@@ -2,15 +2,15 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Obsidian & Deep Slate Dark Palette (Signature MAXIMUM Aesthetic)
-val MaxBackgroundDark = Color(0xFF0E131A)
+// Futuristic Deep Black & Dark Charcoal Palette (Signature MAXIMUM Aesthetic)
+val MaxBackgroundDark = Color(0xFF07090D)
 val MaxOnBackgroundDark = Color(0xFFF8FAFC)
-val MaxSurfaceDark = Color(0xFF171E29)
-val MaxSurfaceElevatedDark = Color(0xFF202836)
-val MaxSurfaceVariantDark = Color(0xFF1E2633)
+val MaxSurfaceDark = Color(0xFF11161F)
+val MaxSurfaceElevatedDark = Color(0xFF18202C)
+val MaxSurfaceVariantDark = Color(0xFF1A2230)
 val MaxOnSurfaceDark = Color(0xFFF8FAFC)
 val MaxOnSurfaceVariantDark = Color(0xFF94A3B8)
-val MaxOutlineDark = Color(0xFF283344)
+val MaxOutlineDark = Color(0xFF253042)
 
 // Signature Electric Lime & Supporting Accents
 val MaxLime = Color(0xFFB9FF2B)

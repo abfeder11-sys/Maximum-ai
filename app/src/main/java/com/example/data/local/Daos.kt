@@ -30,6 +30,9 @@ interface TaskDao {
     @Query("UPDATE tasks SET isMostImportant = 0 WHERE scheduledDate = :date")
     suspend fun clearMostImportantForDate(date: String)
 
+    @Query("UPDATE tasks SET dailyThreeSlot = 'NONE' WHERE scheduledDate = :date AND dailyThreeSlot = :slot")
+    suspend fun clearDailyThreeSlotForDate(date: String, slot: String)
+
     @Query("DELETE FROM tasks")
     suspend fun deleteAllTasks()
 }
@@ -153,6 +156,9 @@ interface SummaryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSummary(summary: SummaryEntity): Long
 
+    @Update
+    suspend fun updateSummary(summary: SummaryEntity)
+
     @Query("DELETE FROM summaries WHERE id = :id")
     suspend fun deleteSummaryById(id: Long)
 
@@ -176,4 +182,76 @@ interface ChatDao {
 
     @Query("DELETE FROM chat_messages")
     suspend fun deleteAllMessages()
+}
+
+@Dao
+interface JournalDao {
+    @Query("SELECT * FROM journal_entries ORDER BY createdAt DESC, id DESC")
+    fun observeAllEntries(): Flow<List<JournalEntryEntity>>
+
+    @Query("SELECT * FROM journal_entries ORDER BY createdAt DESC, id DESC")
+    suspend fun getAllEntriesOnce(): List<JournalEntryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertEntry(entry: JournalEntryEntity): Long
+
+    @Update
+    suspend fun updateEntry(entry: JournalEntryEntity)
+
+    @Query("DELETE FROM journal_entries WHERE id = :id")
+    suspend fun deleteEntryById(id: Long)
+
+    @Query("DELETE FROM journal_entries")
+    suspend fun deleteAllEntries()
+}
+
+@Dao
+interface ChallengeDao {
+    @Query("SELECT * FROM challenges ORDER BY createdAt DESC, id DESC")
+    fun observeAllChallenges(): Flow<List<ChallengeEntity>>
+
+    @Query("SELECT * FROM challenges ORDER BY createdAt DESC, id DESC")
+    suspend fun getAllChallengesOnce(): List<ChallengeEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertChallenge(challenge: ChallengeEntity): Long
+
+    @Update
+    suspend fun updateChallenge(challenge: ChallengeEntity)
+
+    @Query("DELETE FROM challenges WHERE id = :id")
+    suspend fun deleteChallengeById(id: Long)
+
+    @Query("DELETE FROM challenges")
+    suspend fun deleteAllChallenges()
+}
+
+@Dao
+interface FocusSessionDao {
+    @Query("SELECT * FROM focus_sessions ORDER BY startedAt DESC, id DESC")
+    fun observeAllSessions(): Flow<List<FocusSessionEntity>>
+
+    @Query("SELECT * FROM focus_sessions ORDER BY startedAt DESC, id DESC")
+    suspend fun getAllSessionsOnce(): List<FocusSessionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSession(session: FocusSessionEntity): Long
+
+    @Query("DELETE FROM focus_sessions")
+    suspend fun deleteAllSessions()
+}
+
+@Dao
+interface DomainNoteDao {
+    @Query("SELECT * FROM domain_notes")
+    fun observeAllDomainNotes(): Flow<List<DomainNoteEntity>>
+
+    @Query("SELECT * FROM domain_notes")
+    suspend fun getAllDomainNotesOnce(): List<DomainNoteEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDomainNote(note: DomainNoteEntity)
+
+    @Query("DELETE FROM domain_notes")
+    suspend fun deleteAllDomainNotes()
 }

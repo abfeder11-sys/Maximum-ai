@@ -1,22 +1,42 @@
 package com.example.data.repository
 
+import com.example.data.local.ChallengeEntity
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.DailyCheckInEntity
+import com.example.data.local.DomainNoteEntity
+import com.example.data.local.FocusSessionEntity
 import com.example.data.local.GoalEntity
 import com.example.data.local.GoalStepEntity
 import com.example.data.local.HabitEntity
 import com.example.data.local.HabitLogEntity
+import com.example.data.local.JournalEntryEntity
 import com.example.data.local.MaximumDatabase
 import com.example.data.local.MemoryItemEntity
 import com.example.data.local.SummaryEntity
 import com.example.data.local.TaskEntity
+import com.example.data.model.ChallengeStatus
+import com.example.data.model.DailyThreeSlot
 import com.example.data.model.GoalHorizon
+import com.example.data.model.GoalStatus
 import com.example.data.model.GrowthDomain
+import com.example.data.model.HabitFrequency
 import com.example.data.model.MemoryCategory
+import com.example.data.model.MemorySource
+import com.example.data.model.TaskPriority
 import com.example.util.DateUtils
 import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
 import org.json.JSONObject
+
+data class BackupPreview(
+    val userName: String,
+    val tasksCount: Int,
+    val goalsCount: Int,
+    val habitsCount: Int,
+    val journalCount: Int,
+    val challengesCount: Int,
+    val version: Int
+)
 
 class MaximumRepository(private val db: MaximumDatabase) {
 
@@ -27,6 +47,10 @@ class MaximumRepository(private val db: MaximumDatabase) {
     private val memoryDao = db.memoryDao()
     private val summaryDao = db.summaryDao()
     private val chatDao = db.chatDao()
+    private val journalDao = db.journalDao()
+    private val challengeDao = db.challengeDao()
+    private val focusSessionDao = db.focusSessionDao()
+    private val domainNoteDao = db.domainNoteDao()
 
     fun todayKey(): String = DateUtils.todayKey()
     fun tomorrowKey(): String = DateUtils.tomorrowKey()
@@ -43,8 +67,12 @@ class MaximumRepository(private val db: MaximumDatabase) {
     val allMemoryItems: Flow<List<MemoryItemEntity>> = memoryDao.observeAllMemoryItems()
     val allSummaries: Flow<List<SummaryEntity>> = summaryDao.observeAllSummaries()
     val chatMessages: Flow<List<ChatMessageEntity>> = chatDao.observeAllMessages()
+    val allJournalEntries: Flow<List<JournalEntryEntity>> = journalDao.observeAllEntries()
+    val allChallenges: Flow<List<ChallengeEntity>> = challengeDao.observeAllChallenges()
+    val allFocusSessions: Flow<List<FocusSessionEntity>> = focusSessionDao.observeAllSessions()
+    val allDomainNotes: Flow<List<DomainNoteEntity>> = domainNoteDao.observeAllDomainNotes()
 
-    // Tasks
+    // Tasks & Daily 3
     suspend fun addTask(
         title: String,
         notes: String = "",
@@ -53,10 +81,19 @@ class MaximumRepository(private val db: MaximumDatabase) {
         scheduledTime: String? = null,
         isMostImportant: Boolean = false,
         isRecurring: Boolean = false,
-        reminderTime: String? = null
+        reminderTime: String? = null,
+        dailyThreeSlot: DailyThreeSlot = DailyThreeSlot.NONE,
+        priority: TaskPriority = TaskPriority.MEDIUM,
+        estimatedMinutes: Int = 25,
+        deadlineDate: String? = null,
+        goalId: Long? = null,
+        isMinimumDayAction: Boolean = false
     ): Long {
         if (isMostImportant) {
             taskDao.clearMostImportantForDate(scheduledDate)
+        }
+        if (dailyThreeSlot != DailyThreeSlot.NONE) {
+            taskDao.clearDailyThreeSlotForDate(scheduledDate, dailyThreeSlot.name)
         }
         val existing = taskDao.getAllTasksOnce().filter { it.scheduledDate == scheduledDate }
         val nextOrder = (existing.maxOfOrNull { it.sortOrder } ?: -1) + 1
@@ -70,7 +107,13 @@ class MaximumRepository(private val db: MaximumDatabase) {
                 isMostImportant = isMostImportant,
                 isRecurring = isRecurring,
                 sortOrder = nextOrder,
-                reminderTime = reminderTime?.takeIf { it.isNotBlank() }
+                reminderTime = reminderTime?.takeIf { it.isNotBlank() },
+                dailyThreeSlot = dailyThreeSlot.name,
+                priority = priority.name,
+                estimatedMinutes = estimatedMinutes.coerceIn(5, 480),
+                deadlineDate = deadlineDate?.takeIf { it.isNotBlank() },
+                goalId = goalId,
+                isMinimumDayAction = isMinimumDayAction
             )
         )
     }
@@ -90,18 +133,34 @@ class MaximumRepository(private val db: MaximumDatabase) {
         taskDao.updateTask(task.copy(isMostImportant = true))
     }
 
+    suspend fun assignDailyThreeSlot(task: TaskEntity, slot: DailyThreeSlot) {
+        if (slot != DailyThreeSlot.NONE) {
+            taskDao.clearDailyThreeSlotForDate(task.scheduledDate, slot.name)
+        }
+        taskDao.updateTask(task.copy(dailyThreeSlot = slot.name))
+    }
+
     suspend fun postponeTaskToDate(task: TaskEntity, newDate: String = tomorrowKey()) {
         taskDao.updateTask(
             task.copy(
                 scheduledDate = newDate,
                 isMostImportant = false,
+                dailyThreeSlot = DailyThreeSlot.NONE.name,
                 isCompleted = false,
                 completedAt = null
             )
         )
     }
 
-    suspend fun updateTask(task: TaskEntity) = taskDao.updateTask(task)
+    suspend fun updateTask(task: TaskEntity) {
+        if (task.isMostImportant) {
+            taskDao.clearMostImportantForDate(task.scheduledDate)
+        }
+        if (task.dailyThreeSlot != DailyThreeSlot.NONE.name) {
+            taskDao.clearDailyThreeSlotForDate(task.scheduledDate, task.dailyThreeSlot)
+        }
+        taskDao.updateTask(task)
+    }
 
     suspend fun swapTaskOrder(first: TaskEntity, second: TaskEntity) {
         taskDao.updateTask(first.copy(sortOrder = second.sortOrder))
@@ -116,7 +175,9 @@ class MaximumRepository(private val db: MaximumDatabase) {
         description: String,
         horizon: GoalHorizon,
         domain: GrowthDomain,
-        deadlineDate: String?
+        deadlineDate: String?,
+        priority: TaskPriority = TaskPriority.MEDIUM,
+        notes: String = ""
     ): Long {
         return goalDao.insertGoal(
             GoalEntity(
@@ -124,7 +185,10 @@ class MaximumRepository(private val db: MaximumDatabase) {
                 description = description.trim(),
                 horizon = horizon.name,
                 domain = domain.name,
-                deadlineDate = deadlineDate?.takeIf { it.isNotBlank() }
+                deadlineDate = deadlineDate?.takeIf { it.isNotBlank() },
+                priority = priority.name,
+                status = GoalStatus.ACTIVE.name,
+                notes = notes.trim()
             )
         )
     }
@@ -136,6 +200,7 @@ class MaximumRepository(private val db: MaximumDatabase) {
         goalDao.updateGoal(
             goal.copy(
                 isCompleted = next,
+                status = if (next) GoalStatus.COMPLETED.name else GoalStatus.ACTIVE.name,
                 completedAt = if (next) System.currentTimeMillis() else null
             )
         )
@@ -158,16 +223,31 @@ class MaximumRepository(private val db: MaximumDatabase) {
     suspend fun deleteGoalStep(id: Long) = goalDao.deleteGoalStepById(id)
 
     // Habits
-    suspend fun addHabit(title: String, domain: GrowthDomain, cueOrNote: String, targetPerWeek: Int): Long {
+    suspend fun addHabit(
+        title: String,
+        domain: GrowthDomain,
+        cueOrNote: String,
+        targetPerWeek: Int,
+        frequencyType: HabitFrequency = HabitFrequency.WEEKLY,
+        reminderEnabled: Boolean = false,
+        reminderHour: Int = 19,
+        reminderMinute: Int = 0
+    ): Long {
         return habitDao.insertHabit(
             HabitEntity(
                 title = title.trim(),
                 domain = domain.name,
                 cueOrNote = cueOrNote.trim(),
-                targetPerWeek = targetPerWeek.coerceIn(1, 7)
+                targetPerWeek = if (frequencyType == HabitFrequency.DAILY) 7 else targetPerWeek.coerceIn(1, 7),
+                frequencyType = frequencyType.name,
+                reminderEnabled = reminderEnabled,
+                reminderHour = reminderHour,
+                reminderMinute = reminderMinute
             )
         )
     }
+
+    suspend fun updateHabit(habit: HabitEntity) = habitDao.updateHabit(habit)
 
     suspend fun deleteHabit(id: Long) = habitDao.deleteHabitById(id)
 
@@ -177,6 +257,114 @@ class MaximumRepository(private val db: MaximumDatabase) {
         } else {
             habitDao.upsertHabitLog(HabitLogEntity(habitId = habitId, date = date, completed = true))
         }
+    }
+
+    // Challenges
+    suspend fun addChallenge(
+        title: String,
+        description: String,
+        domain: GrowthDomain,
+        durationDays: Int = 7,
+        startDate: String = todayKey(),
+        status: ChallengeStatus = ChallengeStatus.ACTIVE,
+        isCoachProposed: Boolean = false
+    ): Long {
+        return challengeDao.insertChallenge(
+            ChallengeEntity(
+                title = title.trim(),
+                description = description.trim(),
+                domain = domain.name,
+                durationDays = durationDays.coerceIn(1, 90),
+                startDate = startDate,
+                status = status.name,
+                isCoachProposed = isCoachProposed
+            )
+        )
+    }
+
+    suspend fun updateChallenge(challenge: ChallengeEntity) = challengeDao.updateChallenge(challenge)
+
+    suspend fun toggleChallengeDay(challenge: ChallengeEntity, dateKey: String = todayKey()) {
+        val dates = challenge.completedDatesCsv
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toMutableSet()
+        if (dateKey in dates) dates.remove(dateKey) else dates.add(dateKey)
+        val sortedCsv = dates.sorted().joinToString(",")
+        val nextStatus = if (dates.size >= challenge.durationDays) {
+            ChallengeStatus.COMPLETED.name
+        } else if (challenge.status == ChallengeStatus.COMPLETED.name) {
+            ChallengeStatus.ACTIVE.name
+        } else {
+            challenge.status
+        }
+        challengeDao.updateChallenge(challenge.copy(completedDatesCsv = sortedCsv, status = nextStatus))
+    }
+
+    suspend fun deleteChallenge(id: Long) = challengeDao.deleteChallengeById(id)
+
+    // Journal
+    suspend fun addJournalEntry(
+        title: String,
+        content: String,
+        mood: String,
+        tags: String,
+        promptUsed: String = ""
+    ): Long {
+        val now = System.currentTimeMillis()
+        return journalDao.insertEntry(
+            JournalEntryEntity(
+                title = title.trim().ifBlank { "רשומה יומית" },
+                content = content.trim(),
+                mood = mood,
+                tags = tags.trim(),
+                promptUsed = promptUsed.trim(),
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+    }
+
+    suspend fun updateJournalEntry(entry: JournalEntryEntity) {
+        journalDao.updateEntry(entry.copy(updatedAt = System.currentTimeMillis()))
+    }
+
+    suspend fun deleteJournalEntry(id: Long) = journalDao.deleteEntryById(id)
+
+    // Focus Sessions
+    suspend fun logFocusSession(
+        taskId: Long?,
+        taskTitle: String,
+        plannedMinutes: Int,
+        actualMinutes: Int,
+        isBreak: Boolean,
+        completed: Boolean,
+        startedAt: Long
+    ): Long {
+        return focusSessionDao.insertSession(
+            FocusSessionEntity(
+                taskId = taskId,
+                taskTitle = taskTitle.trim(),
+                plannedMinutes = plannedMinutes,
+                actualMinutes = actualMinutes,
+                isBreak = isBreak,
+                completed = completed,
+                startedAt = startedAt,
+                endedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    // Domain Notes
+    suspend fun saveDomainNote(domain: GrowthDomain, note: String) {
+        domainNoteDao.upsertDomainNote(
+            DomainNoteEntity(
+                domain = domain.name,
+                note = note.trim(),
+                updatedAt = System.currentTimeMillis()
+            )
+        )
     }
 
     // Check-in
@@ -200,12 +388,18 @@ class MaximumRepository(private val db: MaximumDatabase) {
     }
 
     // Memory Items
-    suspend fun addMemoryItem(category: MemoryCategory, content: String, confirmed: Boolean = category.isUserConfirmedDefault): Long {
+    suspend fun addMemoryItem(
+        category: MemoryCategory,
+        content: String,
+        confirmed: Boolean = category.isUserConfirmedDefault,
+        source: MemorySource = category.defaultSource
+    ): Long {
         return memoryDao.insertMemoryItem(
             MemoryItemEntity(
                 category = category.name,
                 content = content.trim(),
-                isUserConfirmed = confirmed
+                isUserConfirmed = confirmed,
+                sourceType = source.name
             )
         )
     }
@@ -219,6 +413,7 @@ class MaximumRepository(private val db: MaximumDatabase) {
             item.copy(
                 category = MemoryCategory.APPROVED_INSIGHT.name,
                 isUserConfirmed = true,
+                sourceType = MemorySource.USER_CONFIRMED.name,
                 updatedAt = System.currentTimeMillis()
             )
         )
@@ -228,6 +423,7 @@ class MaximumRepository(private val db: MaximumDatabase) {
 
     // Summaries
     suspend fun saveSummary(summary: SummaryEntity): Long = summaryDao.insertSummary(summary)
+    suspend fun updateSummary(summary: SummaryEntity) = summaryDao.updateSummary(summary)
     suspend fun deleteSummary(id: Long) = summaryDao.deleteSummaryById(id)
 
     // Chat
@@ -244,14 +440,36 @@ class MaximumRepository(private val db: MaximumDatabase) {
     suspend fun getAllCheckInsOnce(): List<DailyCheckInEntity> = checkInDao.getAllCheckInsOnce()
     suspend fun getAllMemoryItemsOnce(): List<MemoryItemEntity> = memoryDao.getAllMemoryItemsOnce()
     suspend fun getAllSummariesOnce(): List<SummaryEntity> = summaryDao.getAllSummariesOnce()
+    suspend fun getAllJournalEntriesOnce(): List<JournalEntryEntity> = journalDao.getAllEntriesOnce()
+    suspend fun getAllChallengesOnce(): List<ChallengeEntity> = challengeDao.getAllChallengesOnce()
+    suspend fun getAllFocusSessionsOnce(): List<FocusSessionEntity> = focusSessionDao.getAllSessionsOnce()
+    suspend fun getAllDomainNotesOnce(): List<DomainNoteEntity> = domainNoteDao.getAllDomainNotesOnce()
 
-    // Full JSON Export & Restore
-    suspend fun exportBackupJson(userName: String): String {
+    // Validate backup without modifying DB
+    fun inspectBackupJson(jsonString: String): BackupPreview {
+        val root = JSONObject(jsonString)
+        require(root.optString("app") == "MAXIMUM") { "קובץ הגיבוי אינו שייך ל-MAXIMUM" }
+        val version = root.optInt("version", 1)
+        require(version in 1..2) { "גרסת גיבוי לא נתמכת: $version" }
+        return BackupPreview(
+            userName = root.optString("userName"),
+            tasksCount = root.optJSONArray("tasks")?.length() ?: 0,
+            goalsCount = root.optJSONArray("goals")?.length() ?: 0,
+            habitsCount = root.optJSONArray("habits")?.length() ?: 0,
+            journalCount = root.optJSONArray("journalEntries")?.length() ?: 0,
+            challengesCount = root.optJSONArray("challenges")?.length() ?: 0,
+            version = version
+        )
+    }
+
+    // Full JSON Export & Restore (v2)
+    suspend fun exportBackupJson(userName: String, compactContextSummary: String = ""): String {
         val root = JSONObject()
         root.put("app", "MAXIMUM")
-        root.put("version", 1)
+        root.put("version", 2)
         root.put("exportedAt", System.currentTimeMillis())
         root.put("userName", userName)
+        root.put("compactContextSummary", compactContextSummary)
 
         root.put("tasks", JSONArray().apply {
             taskDao.getAllTasksOnce().forEach { t ->
@@ -269,6 +487,12 @@ class MaximumRepository(private val db: MaximumDatabase) {
                     put("sortOrder", t.sortOrder)
                     put("reminderTime", t.reminderTime)
                     put("createdAt", t.createdAt)
+                    put("dailyThreeSlot", t.dailyThreeSlot)
+                    put("priority", t.priority)
+                    put("estimatedMinutes", t.estimatedMinutes)
+                    put("deadlineDate", t.deadlineDate)
+                    put("goalId", t.goalId)
+                    put("isMinimumDayAction", t.isMinimumDayAction)
                 })
             }
         })
@@ -285,6 +509,9 @@ class MaximumRepository(private val db: MaximumDatabase) {
                     put("isCompleted", g.isCompleted)
                     put("completedAt", g.completedAt)
                     put("createdAt", g.createdAt)
+                    put("priority", g.priority)
+                    put("status", g.status)
+                    put("notes", g.notes)
                 })
             }
         })
@@ -311,6 +538,10 @@ class MaximumRepository(private val db: MaximumDatabase) {
                     put("targetPerWeek", h.targetPerWeek)
                     put("isActive", h.isActive)
                     put("createdAt", h.createdAt)
+                    put("frequencyType", h.frequencyType)
+                    put("reminderEnabled", h.reminderEnabled)
+                    put("reminderHour", h.reminderHour)
+                    put("reminderMinute", h.reminderMinute)
                 })
             }
         })
@@ -344,6 +575,7 @@ class MaximumRepository(private val db: MaximumDatabase) {
                     put("category", m.category)
                     put("content", m.content)
                     put("isUserConfirmed", m.isUserConfirmed)
+                    put("sourceType", m.sourceType)
                     put("createdAt", m.createdAt)
                     put("updatedAt", m.updatedAt)
                 })
@@ -361,6 +593,9 @@ class MaximumRepository(private val db: MaximumDatabase) {
                     put("learnedInsight", s.learnedInsight)
                     put("tomorrowChange", s.tomorrowChange)
                     put("createdAt", s.createdAt)
+                    put("obstaclesSummary", s.obstaclesSummary)
+                    put("repeatingPatterns", s.repeatingPatterns)
+                    put("nextWeekPriorities", s.nextWeekPriorities)
                 })
             }
         })
@@ -371,6 +606,61 @@ class MaximumRepository(private val db: MaximumDatabase) {
                     put("role", m.role)
                     put("text", m.text)
                     put("timestamp", m.timestamp)
+                    put("coachMode", m.coachMode)
+                })
+            }
+        })
+
+        root.put("journalEntries", JSONArray().apply {
+            journalDao.getAllEntriesOnce().forEach { j ->
+                put(JSONObject().apply {
+                    put("title", j.title)
+                    put("content", j.content)
+                    put("mood", j.mood)
+                    put("tags", j.tags)
+                    put("promptUsed", j.promptUsed)
+                    put("createdAt", j.createdAt)
+                    put("updatedAt", j.updatedAt)
+                })
+            }
+        })
+
+        root.put("challenges", JSONArray().apply {
+            challengeDao.getAllChallengesOnce().forEach { ch ->
+                put(JSONObject().apply {
+                    put("title", ch.title)
+                    put("description", ch.description)
+                    put("domain", ch.domain)
+                    put("durationDays", ch.durationDays)
+                    put("startDate", ch.startDate)
+                    put("completedDatesCsv", ch.completedDatesCsv)
+                    put("status", ch.status)
+                    put("isCoachProposed", ch.isCoachProposed)
+                    put("createdAt", ch.createdAt)
+                })
+            }
+        })
+
+        root.put("focusSessions", JSONArray().apply {
+            focusSessionDao.getAllSessionsOnce().forEach { f ->
+                put(JSONObject().apply {
+                    put("taskTitle", f.taskTitle)
+                    put("plannedMinutes", f.plannedMinutes)
+                    put("actualMinutes", f.actualMinutes)
+                    put("isBreak", f.isBreak)
+                    put("completed", f.completed)
+                    put("startedAt", f.startedAt)
+                    put("endedAt", f.endedAt)
+                })
+            }
+        })
+
+        root.put("domainNotes", JSONArray().apply {
+            domainNoteDao.getAllDomainNotesOnce().forEach { dn ->
+                put(JSONObject().apply {
+                    put("domain", dn.domain)
+                    put("note", dn.note)
+                    put("updatedAt", dn.updatedAt)
                 })
             }
         })
@@ -378,34 +668,11 @@ class MaximumRepository(private val db: MaximumDatabase) {
         return root.toString(2)
     }
 
-    suspend fun importBackupJson(jsonString: String): String? {
+    suspend fun importBackupJson(jsonString: String): Pair<String?, String?> {
+        val preview = inspectBackupJson(jsonString)
         val root = JSONObject(jsonString)
-        require(root.optString("app") == "MAXIMUM") { "קובץ הגיבוי אינו שייך ל-MAXIMUM" }
 
         clearAllData()
-
-        val tasksArr = root.optJSONArray("tasks")
-        if (tasksArr != null) {
-            for (i in 0 until tasksArr.length()) {
-                val o = tasksArr.getJSONObject(i)
-                taskDao.insertTask(
-                    TaskEntity(
-                        title = o.getString("title"),
-                        notes = o.optString("notes"),
-                        domain = o.optString("domain", GrowthDomain.SELF_MASTERY.name),
-                        scheduledDate = o.optString("scheduledDate", todayKey()),
-                        scheduledTime = o.optString("scheduledTime").takeIf { it.isNotBlank() && it != "null" },
-                        isMostImportant = o.optBoolean("isMostImportant", false),
-                        isCompleted = o.optBoolean("isCompleted", false),
-                        completedAt = if (o.isNull("completedAt")) null else o.optLong("completedAt"),
-                        isRecurring = o.optBoolean("isRecurring", false),
-                        sortOrder = o.optInt("sortOrder", i),
-                        reminderTime = o.optString("reminderTime").takeIf { it.isNotBlank() && it != "null" },
-                        createdAt = o.optLong("createdAt", System.currentTimeMillis())
-                    )
-                )
-            }
-        }
 
         val goalIdMap = mutableMapOf<Long, Long>()
         val goalsArr = root.optJSONArray("goals")
@@ -422,7 +689,10 @@ class MaximumRepository(private val db: MaximumDatabase) {
                         deadlineDate = o.optString("deadlineDate").takeIf { it.isNotBlank() && it != "null" },
                         isCompleted = o.optBoolean("isCompleted", false),
                         completedAt = if (o.isNull("completedAt")) null else o.optLong("completedAt"),
-                        createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                        createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                        priority = o.optString("priority", TaskPriority.MEDIUM.name),
+                        status = o.optString("status", GoalStatus.ACTIVE.name),
+                        notes = o.optString("notes")
                     )
                 )
                 if (oldId != 0L) goalIdMap[oldId] = newId
@@ -445,6 +715,36 @@ class MaximumRepository(private val db: MaximumDatabase) {
             }
         }
 
+        val tasksArr = root.optJSONArray("tasks")
+        if (tasksArr != null) {
+            for (i in 0 until tasksArr.length()) {
+                val o = tasksArr.getJSONObject(i)
+                val oldGoalId = if (o.isNull("goalId")) null else o.optLong("goalId").takeIf { it > 0L }
+                taskDao.insertTask(
+                    TaskEntity(
+                        title = o.getString("title"),
+                        notes = o.optString("notes"),
+                        domain = o.optString("domain", GrowthDomain.SELF_MASTERY.name),
+                        scheduledDate = o.optString("scheduledDate", todayKey()),
+                        scheduledTime = o.optString("scheduledTime").takeIf { it.isNotBlank() && it != "null" },
+                        isMostImportant = o.optBoolean("isMostImportant", false),
+                        isCompleted = o.optBoolean("isCompleted", false),
+                        completedAt = if (o.isNull("completedAt")) null else o.optLong("completedAt"),
+                        isRecurring = o.optBoolean("isRecurring", false),
+                        sortOrder = o.optInt("sortOrder", i),
+                        reminderTime = o.optString("reminderTime").takeIf { it.isNotBlank() && it != "null" },
+                        createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                        dailyThreeSlot = o.optString("dailyThreeSlot", DailyThreeSlot.NONE.name),
+                        priority = o.optString("priority", TaskPriority.MEDIUM.name),
+                        estimatedMinutes = o.optInt("estimatedMinutes", 25),
+                        deadlineDate = o.optString("deadlineDate").takeIf { it.isNotBlank() && it != "null" },
+                        goalId = oldGoalId?.let { goalIdMap[it] },
+                        isMinimumDayAction = o.optBoolean("isMinimumDayAction", false)
+                    )
+                )
+            }
+        }
+
         val habitIdMap = mutableMapOf<Long, Long>()
         val habitsArr = root.optJSONArray("habits")
         if (habitsArr != null) {
@@ -458,7 +758,11 @@ class MaximumRepository(private val db: MaximumDatabase) {
                         cueOrNote = o.optString("cueOrNote"),
                         targetPerWeek = o.optInt("targetPerWeek", 5),
                         isActive = o.optBoolean("isActive", true),
-                        createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                        createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                        frequencyType = o.optString("frequencyType", HabitFrequency.WEEKLY.name),
+                        reminderEnabled = o.optBoolean("reminderEnabled", false),
+                        reminderHour = o.optInt("reminderHour", 19),
+                        reminderMinute = o.optInt("reminderMinute", 0)
                     )
                 )
                 if (oldId != 0L) habitIdMap[oldId] = newId
@@ -501,11 +805,13 @@ class MaximumRepository(private val db: MaximumDatabase) {
         if (memoryArr != null) {
             for (i in 0 until memoryArr.length()) {
                 val o = memoryArr.getJSONObject(i)
+                val cat = MemoryCategory.fromKey(o.optString("category", MemoryCategory.FACT.name))
                 memoryDao.insertMemoryItem(
                     MemoryItemEntity(
-                        category = o.optString("category", MemoryCategory.FACT.name),
+                        category = cat.name,
                         content = o.getString("content"),
-                        isUserConfirmed = o.optBoolean("isUserConfirmed", true),
+                        isUserConfirmed = o.optBoolean("isUserConfirmed", cat.isUserConfirmedDefault),
+                        sourceType = o.optString("sourceType", cat.defaultSource.name),
                         createdAt = o.optLong("createdAt", System.currentTimeMillis()),
                         updatedAt = o.optLong("updatedAt", System.currentTimeMillis())
                     )
@@ -526,7 +832,10 @@ class MaximumRepository(private val db: MaximumDatabase) {
                         missedSummary = o.optString("missedSummary"),
                         learnedInsight = o.optString("learnedInsight"),
                         tomorrowChange = o.optString("tomorrowChange"),
-                        createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                        createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                        obstaclesSummary = o.optString("obstaclesSummary"),
+                        repeatingPatterns = o.optString("repeatingPatterns"),
+                        nextWeekPriorities = o.optString("nextWeekPriorities")
                     )
                 )
             }
@@ -540,13 +849,85 @@ class MaximumRepository(private val db: MaximumDatabase) {
                     ChatMessageEntity(
                         role = o.optString("role", "user"),
                         text = o.optString("text"),
-                        timestamp = o.optLong("timestamp", System.currentTimeMillis())
+                        timestamp = o.optLong("timestamp", System.currentTimeMillis()),
+                        coachMode = o.optString("coachMode", "MORNING")
                     )
                 )
             }
         }
 
-        return root.optString("userName").takeIf { it.isNotBlank() }
+        val journalArr = root.optJSONArray("journalEntries")
+        if (journalArr != null) {
+            for (i in 0 until journalArr.length()) {
+                val o = journalArr.getJSONObject(i)
+                journalDao.insertEntry(
+                    JournalEntryEntity(
+                        title = o.optString("title", "רשומה"),
+                        content = o.getString("content"),
+                        mood = o.optString("mood", "מאוזן"),
+                        tags = o.optString("tags"),
+                        promptUsed = o.optString("promptUsed"),
+                        createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                        updatedAt = o.optLong("updatedAt", System.currentTimeMillis())
+                    )
+                )
+            }
+        }
+
+        val challengesArr = root.optJSONArray("challenges")
+        if (challengesArr != null) {
+            for (i in 0 until challengesArr.length()) {
+                val o = challengesArr.getJSONObject(i)
+                challengeDao.insertChallenge(
+                    ChallengeEntity(
+                        title = o.getString("title"),
+                        description = o.optString("description"),
+                        domain = o.optString("domain", GrowthDomain.SELF_MASTERY.name),
+                        durationDays = o.optInt("durationDays", 7),
+                        startDate = o.optString("startDate", todayKey()),
+                        completedDatesCsv = o.optString("completedDatesCsv"),
+                        status = o.optString("status", ChallengeStatus.ACTIVE.name),
+                        isCoachProposed = o.optBoolean("isCoachProposed", false),
+                        createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                    )
+                )
+            }
+        }
+
+        val focusArr = root.optJSONArray("focusSessions")
+        if (focusArr != null) {
+            for (i in 0 until focusArr.length()) {
+                val o = focusArr.getJSONObject(i)
+                focusSessionDao.insertSession(
+                    FocusSessionEntity(
+                        taskTitle = o.optString("taskTitle"),
+                        plannedMinutes = o.optInt("plannedMinutes", 25),
+                        actualMinutes = o.optInt("actualMinutes", 25),
+                        isBreak = o.optBoolean("isBreak", false),
+                        completed = o.optBoolean("completed", true),
+                        startedAt = o.optLong("startedAt", System.currentTimeMillis()),
+                        endedAt = o.optLong("endedAt", System.currentTimeMillis())
+                    )
+                )
+            }
+        }
+
+        val domainNotesArr = root.optJSONArray("domainNotes")
+        if (domainNotesArr != null) {
+            for (i in 0 until domainNotesArr.length()) {
+                val o = domainNotesArr.getJSONObject(i)
+                domainNoteDao.upsertDomainNote(
+                    DomainNoteEntity(
+                        domain = o.getString("domain"),
+                        note = o.optString("note"),
+                        updatedAt = o.optLong("updatedAt", System.currentTimeMillis())
+                    )
+                )
+            }
+        }
+
+        return preview.userName.takeIf { it.isNotBlank() } to
+            root.optString("compactContextSummary").takeIf { it.isNotBlank() }
     }
 
     suspend fun clearAllData() {
@@ -557,5 +938,9 @@ class MaximumRepository(private val db: MaximumDatabase) {
         memoryDao.deleteAllMemoryItems()
         summaryDao.deleteAllSummaries()
         chatDao.deleteAllMessages()
+        journalDao.deleteAllEntries()
+        challengeDao.deleteAllChallenges()
+        focusSessionDao.deleteAllSessions()
+        domainNoteDao.deleteAllDomainNotes()
     }
 }
