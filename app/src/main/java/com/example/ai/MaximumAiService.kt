@@ -1,5 +1,6 @@
 package com.example.ai
 
+import android.content.Context
 import android.util.Log
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.DailyCheckInEntity
@@ -14,6 +15,7 @@ import com.example.data.model.GrowthDomain
 import com.example.data.model.MemoryCategory
 import com.example.util.DateUtils
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
@@ -39,8 +41,6 @@ import java.net.UnknownHostException
 private const val TAG = "MaximumAiService"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
-private const val PRIMARY_MODEL = "gemini-4-hydrogen"
-private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -56,7 +56,18 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "deadline exceeded",
 )
 
-class MaximumAiService {
+class MaximumAiService(private val context: Context? = null) {
+
+    private fun requireFirebaseReady() {
+        val ctx = context
+        if (ctx != null && !ensureFirebaseInitialized(ctx)) {
+            throw IllegalStateException(AppCheckStatusHolder.lastError ?: MISSING_FIREBASE_CONFIG_MESSAGE)
+        }
+        val hasDefaultApp = runCatching { FirebaseApp.getInstance() }.isSuccess
+        if (!hasDefaultApp) {
+            throw IllegalStateException(AppCheckStatusHolder.lastError ?: MISSING_FIREBASE_CONFIG_MESSAGE)
+        }
+    }
 
     private val coachSystemInstructionText = """
         אתה MAXIMUM — המאמן האסטרטגי האישי בתוך מערכת ההפעלה האישית להתפתחות עצמית.
@@ -274,6 +285,13 @@ class MaximumAiService {
         )
     }
 
+    private val primaryTestModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = textConfig(ThinkingLevel.LOW)
+        )
+    }
+
     private val connectionTestModel by lazy {
         Firebase.ai.generativeModel(
             modelName = FALLBACK_MODEL,
@@ -328,6 +346,7 @@ class MaximumAiService {
         sharedJournalEntry: JournalEntryEntity? = null,
         onStreamingPartialReply: (String) -> Unit
     ): CoachTurnResult {
+        requireFirebaseReady()
         val contextSummary = buildUserContextBlock(
             mode = mode,
             userName = userName,
@@ -395,6 +414,7 @@ class MaximumAiService {
         todayTasks: List<TaskEntity>,
         activeGoals: List<GoalEntity>
     ): List<ProposedAction> {
+        requireFirebaseReady()
         val prompt = """
             הצע שלוש משימות Daily 3 מציאותיות ומדויקות להיום (${DateUtils.todayKey()}) עבור ${userName.ifBlank { "המשתמש" }}:
             1. FUTURE — צעד ממשי שמקדם מטרה ארוכת טווח.
@@ -451,6 +471,7 @@ class MaximumAiService {
         activeGoals: List<GoalEntity>,
         attentionAreas: List<String>
     ): ProposedAction {
+        requireFirebaseReady()
         val prompt = """
             הצע אתגר התפתחותי מציאותי ומדיד ל-7 ימים בעברית (לא גימיקי, בלי דרמה):
             מטרות פעילות: ${activeGoals.take(5).joinToString(", ") { it.title }.ifBlank { "בניית משמעת ועקביות" }}
@@ -480,6 +501,7 @@ class MaximumAiService {
         goal: GoalEntity,
         existingSteps: List<String>
     ): List<String> {
+        requireFirebaseReady()
         val prompt = """
             פרק את המטרה הבאה ל-3 עד 5 צעדים מעשיים, קטנים ומציאותיים בעברית:
             מטרה: ${goal.title}
@@ -511,6 +533,7 @@ class MaximumAiService {
         missedSummary: String,
         checkInNotes: String
     ): SummaryAiResult {
+        requireFirebaseReady()
         val periodLabel = if (isWeekly) "שבועי" else "יומי"
         val prompt = """
             הפק דוח $periodLabel קצר, חד, אסטרטגי ומבוסס נתונים אמיתיים בלבד בעברית (אל תסיק מסקנות אם אין מספיק נתונים):
@@ -546,8 +569,9 @@ class MaximumAiService {
     }
 
     suspend fun testAiConnection(): String {
-        val response = withTimeout(15_000L) {
-            connectionTestModel.generateContent("החזר מילה אחת בלבד: מחובר")
+        requireFirebaseReady()
+        val response = runWithFallback(primaryTestModel, connectionTestModel) { model ->
+            model.generateContent("החזר מילה אחת בלבד: מחובר")
         }
         val text = response.text?.trim()
         if (text.isNullOrBlank()) throw IllegalStateException("המודל החזיר תשובה ריקה.")
@@ -633,6 +657,9 @@ class MaximumAiService {
     }
 
     companion object {
+        const val PRIMARY_MODEL = "gemini-4-hydrogen"
+        const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
+
         fun parseCoachTurnJson(rawJson: String): CoachTurnResult {
             val obj = JSONObject(rawJson)
             val reply = obj.optString("reply").trim()
@@ -679,8 +706,9 @@ class MaximumAiService {
             val detail = rawMessage.takeIf { it.isNotBlank() }?.let { " ($errorType: $it)" } ?: " ($errorType)"
 
             return when {
-                !firebaseInitialized || "default firebaseapp is not initialized" in lower || "firebaseapp" in lower && "not initialized" in lower ->
-                    MISSING_FIREBASE_CONFIG_MESSAGE
+                rawMessage.startsWith("FIREBASE_NOT_INITIALIZED") -> rawMessage
+                !firebaseInitialized || "default firebaseapp is not initialized" in lower || ("firebaseapp" in lower && "not initialized" in lower) ->
+                    AppCheckStatusHolder.lastError?.takeIf { it.isNotBlank() } ?: MISSING_FIREBASE_CONFIG_MESSAGE
 
                 "app check" in lower || "attestation" in lower || "firebaseappcheck" in lower ||
                     Regex("\\b403\\b").containsMatchIn(lower) || "permission_denied" in lower ->
@@ -688,6 +716,9 @@ class MaximumAiService {
 
                 Regex("\\b401\\b").containsMatchIn(lower) || "unauthenticated" in lower || "api key" in lower || "api_key" in lower ->
                     "שגיאת הרשאה (HTTP 401 / AUTH): מפתח ה-Firebase או הגבלות ה-API של הפרויקט אינם תקינים.$detail"
+
+                Regex("\\b404\\b").containsMatchIn(lower) || "not_found" in lower || "not found" in lower ->
+                    "שגיאת מודל/API (HTTP 404 / NOT_FOUND): המודל ($PRIMARY_MODEL / $FALLBACK_MODEL) או שירות Firebase AI Logic אינם זמינים בפרויקט. ודא ש-Firebase AI Logic מופעל בפרויקט ושם המודל נתמך.$detail"
 
                 Regex("\\b400\\b").containsMatchIn(lower) || "invalid_argument" in lower ->
                     "שגיאת בקשה (HTTP 400 / INVALID_ARGUMENT): בקשת המודל נדחתה עקב פרמטר או מודל לא נתמך.$detail"

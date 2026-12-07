@@ -14,7 +14,7 @@ import com.example.ai.OfflineCoachFallback
 import com.example.ai.ProposedAction
 import com.example.ai.ProposedActionJson
 import com.example.ai.ProposedActionType
-import com.example.ai.isFirebaseConfigured
+import com.example.ai.ensureFirebaseInitialized
 import com.example.data.analytics.AnalyticsEngine
 import com.example.data.analytics.PerformanceReport
 import com.example.data.local.ChallengeEntity
@@ -113,7 +113,7 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
     private val db = MaximumDatabase.getInstance(context)
     private val repository = MaximumRepository(db)
     private val prefsRepo = UserPreferencesRepository(context)
-    private val aiService = MaximumAiService()
+    private val aiService = MaximumAiService(context)
 
     val todayKey: String = DateUtils.todayKey()
     val tomorrowKey: String = DateUtils.tomorrowKey()
@@ -318,7 +318,7 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
         }.getOrDefault(false)
     }
 
-    fun isFirebaseReady(): Boolean = isFirebaseConfigured(context)
+    fun isFirebaseReady(): Boolean = ensureFirebaseInitialized(context)
 
     fun getFirebaseConnectionSummary(): Pair<Boolean, AppCheckProviderStatus> {
         return isFirebaseReady() to AppCheckStatusHolder.status
@@ -506,7 +506,9 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         if (!isFirebaseReady()) {
-            _dailyThreeSuggestState.value = DailyThreeSuggestState.Error(MaximumAiService.MISSING_FIREBASE_CONFIG_MESSAGE)
+            _dailyThreeSuggestState.value = DailyThreeSuggestState.Error(
+                AppCheckStatusHolder.lastError ?: MaximumAiService.MISSING_FIREBASE_CONFIG_MESSAGE
+            )
             return
         }
         if (!isOnline()) {
@@ -607,7 +609,9 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         if (!isFirebaseReady()) {
-            _breakdownState.value = BreakdownUiState.Error(MaximumAiService.MISSING_FIREBASE_CONFIG_MESSAGE)
+            _breakdownState.value = BreakdownUiState.Error(
+                AppCheckStatusHolder.lastError ?: MaximumAiService.MISSING_FIREBASE_CONFIG_MESSAGE
+            )
             return
         }
         if (!isOnline()) {
@@ -670,7 +674,7 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         if (!isFirebaseReady()) {
-            _challengeAiError.value = MaximumAiService.MISSING_FIREBASE_CONFIG_MESSAGE
+            _challengeAiError.value = AppCheckStatusHolder.lastError ?: MaximumAiService.MISSING_FIREBASE_CONFIG_MESSAGE
             return
         }
         if (!isOnline()) {
@@ -1019,7 +1023,7 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
                     }
                     !isFirebaseReady() -> {
                         _coachUiState.value = CoachUiState.Error(
-                            MaximumAiService.MISSING_FIREBASE_CONFIG_MESSAGE
+                            AppCheckStatusHolder.lastError ?: MaximumAiService.MISSING_FIREBASE_CONFIG_MESSAGE
                         )
                     }
                     else -> {
@@ -1319,7 +1323,8 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
                 if (!preferences.value.aiEnabled) {
                     _summaryGenState.value = SummaryGenerationState.Error("תכונות AI כבויות בהגדרות (AI_DISABLED). נשמר סיכום מקומי.")
                 } else if (!isFirebaseReady()) {
-                    _summaryGenState.value = SummaryGenerationState.Error("${MaximumAiService.MISSING_FIREBASE_CONFIG_MESSAGE} (נשמר סיכום מקומי)")
+                    val reason = AppCheckStatusHolder.lastError ?: MaximumAiService.MISSING_FIREBASE_CONFIG_MESSAGE
+                    _summaryGenState.value = SummaryGenerationState.Error("$reason (נשמר סיכום מקומי)")
                 } else if (!isOnline()) {
                     _summaryGenState.value = SummaryGenerationState.Error("אין חיבור לאינטרנט להפקת תובנות AI (OFFLINE). נשמר סיכום מקומי.")
                 } else if (!hasSufficientData) {

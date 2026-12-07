@@ -195,5 +195,13 @@ class ExampleUnitTest {
             firebaseInitialized = true
         )
         assertTrue(networkMsg.contains("NETWORK_ERROR"))
+
+        val notFoundMsg = MaximumAiService.formatAiError(
+            RuntimeException("404 NOT_FOUND model not found"),
+            firebaseInitialized = true
+        )
+        assertTrue(notFoundMsg.contains("HTTP 404 / NOT_FOUND"))
+        assertEquals("gemini-4-hydrogen", MaximumAiService.PRIMARY_MODEL)
+        assertEquals("gemini-3.5-flash-lite", MaximumAiService.FALLBACK_MODEL)
     }
 }

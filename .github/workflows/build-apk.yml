@@ -48,8 +48,14 @@ jobs:
             echo "Loaded app/google-services.json from GOOGLE_SERVICES_JSON_B64 secret."
           elif [ -f "app/google-services.json" ]; then
             echo "Using repository app/google-services.json."
+          elif [ -f "google-services.json" ]; then
+            cp google-services.json app/google-services.json
+            echo "Copied root google-services.json to app/google-services.json."
           else
-            echo "No app/google-services.json present; skipping Google Services plugin so local features build cleanly."
+            echo "No app/google-services.json present; Google Services passthrough enabled."
+          fi
+          if [ -f "app/google-services.json" ]; then
+            grep -E '"package_name"|"project_id"' app/google-services.json || true
           fi
 
       - name: Build Debug APK

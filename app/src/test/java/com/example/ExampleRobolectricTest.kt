@@ -41,6 +41,21 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `google services resources match applicationId and firebase initializes safely`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals("com.aistudio.maximum.kqvzrx", context.packageName)
+
+        val diagnostics = com.example.ai.diagnoseFirebaseConfig(context)
+        assertTrue("Expected google_app_id resource from app/google-services.json", diagnostics.hasGoogleAppId)
+        assertTrue("Expected google_api_key resource from app/google-services.json", diagnostics.hasGoogleApiKey)
+        assertTrue("Expected project_id resource from app/google-services.json", diagnostics.hasProjectId)
+
+        val initialized = com.example.ai.ensureFirebaseInitialized(context)
+        assertTrue("Expected FirebaseApp to initialize safely", initialized)
+        assertTrue(com.example.ai.isFirebaseConfigured(context))
+    }
+
+    @Test
     fun `full v2 repository crud daily3 challenges journal focus and backup roundtrip`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(context, MaximumDatabase::class.java)

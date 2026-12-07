@@ -39,6 +39,7 @@ my-upload-key.jks
 *service-account*.json
 *firebase-adminsdk*.json
 google-services-private.json
+!app/google-services.json
 
 # Local databases & private backups
 *.db

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.util.Log
 import com.example.BuildConfig
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory
@@ -24,6 +25,14 @@ enum class AppCheckProviderStatus(val labelHe: String) {
     NOT_CONFIGURED("Firebase טרם אותחל")
 }
 
+data class FirebaseConfigDiagnostics(
+    val packageName: String,
+    val hasGoogleAppId: Boolean,
+    val hasGoogleApiKey: Boolean,
+    val hasProjectId: Boolean,
+    val defaultAppInitialized: Boolean
+)
+
 object AppCheckStatusHolder {
     @Volatile
     var status: AppCheckProviderStatus = AppCheckProviderStatus.NOT_CONFIGURED
@@ -39,19 +48,96 @@ object AppCheckStatusHolder {
     }
 }
 
+private val firebaseInitLock = Any()
+
+private fun readStringResource(context: Context, name: String): String? {
+    return runCatching {
+        val id = context.resources.getIdentifier(name, "string", context.packageName)
+        if (id != 0) context.getString(id).takeIf { it.isNotBlank() } else null
+    }.getOrNull()
+}
+
+fun diagnoseFirebaseConfig(context: Context): FirebaseConfigDiagnostics {
+    val appContext = context.applicationContext ?: context
+    val hasAppId = readStringResource(appContext, "google_app_id") != null
+    val hasApiKey = readStringResource(appContext, "google_api_key") != null
+    val hasProjectId = readStringResource(appContext, "project_id") != null
+    val initialized = isFirebaseConfigured(appContext)
+    return FirebaseConfigDiagnostics(
+        packageName = appContext.packageName,
+        hasGoogleAppId = hasAppId,
+        hasGoogleApiKey = hasApiKey,
+        hasProjectId = hasProjectId,
+        defaultAppInitialized = initialized
+    )
+}
+
 fun isFirebaseConfigured(context: Context): Boolean {
-    return runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)
+    val appContext = context.applicationContext ?: context
+    return runCatching {
+        FirebaseApp.getApps(appContext).any { it.name == FirebaseApp.DEFAULT_APP_NAME }
+    }.getOrDefault(false)
+}
+
+private fun initializeDefaultFirebaseApp(context: Context): Boolean {
+    val appContext = context.applicationContext ?: context
+    synchronized(firebaseInitLock) {
+        if (isFirebaseConfigured(appContext)) return true
+
+        val defaultInit = runCatching { FirebaseApp.initializeApp(appContext) }
+            .onFailure { Log.w(TAG, "FirebaseApp.initializeApp(context) threw an exception", it) }
+            .getOrNull()
+        if (defaultInit != null || isFirebaseConfigured(appContext)) {
+            return true
+        }
+
+        // Fallback: explicitly inspect compiled google-services resources and build FirebaseOptions
+        val googleAppId = readStringResource(appContext, "google_app_id")
+        val googleApiKey = readStringResource(appContext, "google_api_key")
+        val projectId = readStringResource(appContext, "project_id")
+        val senderId = readStringResource(appContext, "gcm_defaultSenderId")
+        val storageBucket = readStringResource(appContext, "google_storage_bucket")
+
+        if (!googleAppId.isNullOrBlank() && !googleApiKey.isNullOrBlank()) {
+            val builder = FirebaseOptions.Builder()
+                .setApplicationId(googleAppId)
+                .setApiKey(googleApiKey)
+            if (!projectId.isNullOrBlank()) builder.setProjectId(projectId)
+            if (!senderId.isNullOrBlank()) builder.setGcmSenderId(senderId)
+            if (!storageBucket.isNullOrBlank()) builder.setStorageBucket(storageBucket)
+
+            val explicitInit = runCatching {
+                FirebaseApp.initializeApp(appContext, builder.build())
+            }.onFailure {
+                Log.e(TAG, "Explicit FirebaseApp.initializeApp(context, options) failed", it)
+            }.getOrNull()
+            if (explicitInit != null || isFirebaseConfigured(appContext)) {
+                return true
+            }
+        }
+
+        val reason = "FIREBASE_NOT_INITIALIZED: לא ניתן לאתחל Firebase עבור החבילה ${appContext.packageName} " +
+            "(google_app_id=${googleAppId != null}, google_api_key=${googleApiKey != null}, project_id=${projectId != null}). " +
+            "יש לוודא ש-app/google-services.json תואם ל-applicationId ובנוי לתוך ה-APK."
+        AppCheckStatusHolder.update(AppCheckProviderStatus.NOT_CONFIGURED, reason)
+        Log.w(TAG, reason)
+        return false
+    }
+}
+
+fun ensureFirebaseInitialized(context: Context): Boolean {
+    val appContext = context.applicationContext ?: context
+    val ready = initializeDefaultFirebaseApp(appContext)
+    if (ready && AppCheckStatusHolder.status == AppCheckProviderStatus.NOT_CONFIGURED) {
+        configureAppCheck(appContext, null)
+    }
+    return ready
 }
 
 fun configureAppCheck(context: Context, intent: Intent?) {
+    val appContext = context.applicationContext ?: context
     try {
-        if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
-        }
-        if (FirebaseApp.getApps(context).isEmpty()) {
-            val reason = "FIREBASE_NOT_INITIALIZED: קובץ google-services.json לא נכלל ב-APK או אינו תקין."
-            AppCheckStatusHolder.update(AppCheckProviderStatus.NOT_CONFIGURED, reason)
-            Log.w(TAG, "FirebaseApp could not be initialized (google-services.json may be missing).")
+        if (!initializeDefaultFirebaseApp(appContext)) {
             return
         }
 
@@ -60,7 +146,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
 
             if (!debugToken.isNullOrEmpty()) {
                 val persistenceKey = FirebaseApp.getInstance().persistenceKey
-                val prefs = context.getSharedPreferences(
+                val prefs = appContext.getSharedPreferences(
                     "$DEBUG_STORE_PREFIX$persistenceKey",
                     Context.MODE_PRIVATE
                 )
@@ -79,12 +165,12 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             AppCheckStatusHolder.update(AppCheckProviderStatus.DEBUG_TOKEN, null)
             Log.d(TAG, "DebugAppCheckProviderFactory installed.")
         } else {
-            val resId = context.resources.getIdentifier(
+            val resId = appContext.resources.getIdentifier(
                 RECAPTCHA_SITE_KEY_RES,
                 "string",
-                context.packageName
+                appContext.packageName
             )
-            val recaptchaKey = if (resId != 0) context.getString(resId) else ""
+            val recaptchaKey = if (resId != 0) appContext.getString(resId) else ""
             if (recaptchaKey.isNotBlank()) {
                 FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                     RecaptchaAppCheckProviderFactory.getInstance(recaptchaKey)

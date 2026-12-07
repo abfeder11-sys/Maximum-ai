@@ -11,6 +11,7 @@ plugins {
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
+  alias(libs.plugins.google.services)
 }
 
 android {
@@ -81,16 +82,6 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
-}
-
-val hasGoogleServicesJson = listOf(
-  "google-services.json",
-  "src/debug/google-services.json",
-  "src/release/google-services.json"
-).any { file(it).exists() }
-
-if (hasGoogleServicesJson) {
-  apply(plugin = "com.google.gms.google-services")
 }
 
 // Some unused dependencies are commented out below instead of being removed.
