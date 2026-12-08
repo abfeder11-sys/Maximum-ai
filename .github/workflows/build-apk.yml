@@ -72,7 +72,15 @@ jobs:
 
       - name: Verify APK Output
         if: always()
-        run: ls -lh app/build/outputs/apk/debug/*.apk
+        run: |
+          ls -lh app/build/outputs/apk/debug/*.apk
+          GS_VALUES="app/build/generated/res/processDebugGoogleServices/values/values.xml"
+          if [ -f "$GS_VALUES" ] && grep -q 'name="google_app_id"' "$GS_VALUES"; then
+            echo "Firebase resources compiled into APK:"
+            grep -E 'name="(google_app_id|project_id)"' "$GS_VALUES" || true
+          else
+            echo "::warning::Firebase google_app_id was NOT compiled into the APK! Ensure app/google-services.json exists in the pushed branch (or GOOGLE_SERVICES_JSON_B64 secret is valid) with package_name=com.aistudio.maximum.kqvzrx."
+          fi
 
       - name: Upload Debug APK Artifact
         if: always()
