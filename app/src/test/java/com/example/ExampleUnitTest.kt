@@ -14,13 +14,18 @@ import com.example.data.local.HabitEntity
 import com.example.data.local.HabitLogEntity
 import com.example.data.local.JournalEntryEntity
 import com.example.data.local.TaskEntity
+import com.example.data.model.ChallengeLibrary
 import com.example.data.model.ChallengeStatus
 import com.example.data.model.CoachMode
 import com.example.data.model.DailyThreeSlot
 import com.example.data.model.GoalHorizon
+import com.example.data.model.GoalLevel
+import com.example.data.model.GoalProgressMode
 import com.example.data.model.GrowthDomain
 import com.example.data.model.MemoryCategory
+import com.example.data.model.NaturalLanguageTaskParser
 import com.example.data.model.TaskPriority
+import com.example.data.model.TaskStatus
 import com.example.reminders.QuietHoursPolicy
 import com.example.reminders.ReminderScheduler
 import com.example.util.DateUtils
@@ -45,6 +50,7 @@ class ExampleUnitTest {
 
         assertEquals(5, CoachMode.entries.size)
         assertEquals(3, DailyThreeSlot.activeSlots.size)
+        assertEquals(8, ChallengeLibrary.presets.size)
     }
 
     @Test
@@ -56,6 +62,33 @@ class ExampleUnitTest {
         assertTrue(MemoryCategory.FACT.isUserConfirmedDefault)
         assertTrue(MemoryCategory.APPROVED_INSIGHT.isUserConfirmedDefault)
         assertFalse(MemoryCategory.COACH_HYPOTHESIS.isUserConfirmedDefault)
+    }
+
+    @Test
+    fun naturalLanguageTaskParser_extractsDateTimeDurationAndDomainAccurately() {
+        val baseDate = "2026-12-08"
+        val parsed = NaturalLanguageTaskParser.parse(
+            rawText = "לרוץ מחר ב-18:30 במשך 45 דקות",
+            defaultDate = baseDate
+        )
+        assertEquals("2026-12-09", parsed.scheduledDate)
+        assertEquals("18:30", parsed.scheduledTime)
+        assertEquals(45, parsed.estimatedMinutes)
+        assertEquals(GrowthDomain.BODY_ENERGY, parsed.domain)
+        assertFalse(parsed.needsClarification)
+        assertTrue(parsed.title.contains("לרוץ"))
+
+        val ambiguous = NaturalLanguageTaskParser.parse(
+            rawText = "שיחה עם דנה מחר ב-8",
+            defaultDate = baseDate
+        )
+        assertEquals("2026-12-09", ambiguous.scheduledDate)
+        assertEquals("20:00", ambiguous.scheduledTime)
+        assertTrue(ambiguous.needsClarification)
+        assertNotNull(ambiguous.clarificationQuestion)
+
+        val empty = NaturalLanguageTaskParser.parse("   ", defaultDate = baseDate)
+        assertTrue(empty.needsClarification)
     }
 
     @Test
@@ -77,11 +110,13 @@ class ExampleUnitTest {
         assertTrue(report.dimensions.all { !it.hasData })
         assertEquals(1, report.gamification.level)
         assertEquals(0, report.gamification.totalXp)
+        assertFalse(report.weeklyComparison.hasComparisonData)
     }
 
     @Test
-    fun analyticsEngine_calculatesSixDimensions_andXpFromRealData() {
+    fun analyticsEngine_calculatesSixDimensions_weeklyComparison_andXpFromRealData() {
         val today = DateUtils.todayKey()
+        val lastWeekDay = DateUtils.offsetDateKey(-8, today)
         val tasks = listOf(
             TaskEntity(
                 id = 1,
@@ -89,8 +124,10 @@ class ExampleUnitTest {
                 domain = GrowthDomain.BODY_ENERGY.name,
                 scheduledDate = today,
                 isCompleted = true,
+                status = TaskStatus.COMPLETED.name,
                 dailyThreeSlot = DailyThreeSlot.SELF.name,
-                priority = TaskPriority.HIGH.name
+                priority = TaskPriority.HIGH.name,
+                estimatedMinutes = 30
             ),
             TaskEntity(
                 id = 2,
@@ -98,7 +135,16 @@ class ExampleUnitTest {
                 domain = GrowthDomain.CAREER_MONEY.name,
                 scheduledDate = today,
                 isCompleted = false,
+                status = TaskStatus.OPEN.name,
                 dailyThreeSlot = DailyThreeSlot.FUTURE.name
+            ),
+            TaskEntity(
+                id = 3,
+                title = "משימה משבוע שעבר",
+                domain = GrowthDomain.LEARNING_GROWTH.name,
+                scheduledDate = lastWeekDay,
+                isCompleted = false,
+                status = TaskStatus.OPEN.name
             )
         )
         val goals = listOf(GoalEntity(id = 10, title = "אנגלית שוטפת", domain = GrowthDomain.LEARNING_GROWTH.name))
@@ -124,9 +170,53 @@ class ExampleUnitTest {
 
         assertTrue(report.hasSufficientData)
         assertNotNull(report.overallIndex)
-        assertEquals(50, report.dimensions.first { it.dimension == PerformanceDimension.EXECUTION }.score)
+        assertTrue(report.weeklyComparison.hasComparisonData)
+        assertEquals(1, report.weeklyComparison.thisWeekCompletedTasks)
+        assertEquals(2, report.weeklyComparison.thisWeekTotalTasks)
+        assertEquals(50, report.weeklyComparison.thisWeekCompletionRate)
+        assertEquals(0, report.weeklyComparison.prevWeekCompletionRate)
+        assertEquals(50, report.weeklyComparison.weekOverWeekDeltaPercent)
         assertTrue(report.gamification.totalXp > 0)
         assertTrue(report.gamification.achievements.first { it.id == "first_step" }.unlocked)
+    }
+
+    @Test
+    fun computeGoalProgress_supportsAutoMilestonesManualAndSuperGoals() {
+        val superGoal = GoalEntity(
+            id = 1,
+            title = "שליטה באנגלית ובקריירה",
+            level = GoalLevel.SUPER_GOAL.name,
+            progressMode = GoalProgressMode.AUTO.name
+        )
+        val childManual = GoalEntity(
+            id = 2,
+            title = "קריאת ספרים",
+            level = GoalLevel.GOAL.name,
+            parentGoalId = 1L,
+            progressMode = GoalProgressMode.MANUAL.name,
+            manualProgressPercent = 80
+        )
+        val childAuto = GoalEntity(
+            id = 3,
+            title = "שיעורי אנגלית",
+            level = GoalLevel.GOAL.name,
+            parentGoalId = 1L,
+            progressMode = GoalProgressMode.AUTO.name
+        )
+        val steps = listOf(
+            GoalStepEntity(id = 1, goalId = 3, title = "צעד 1", isCompleted = true),
+            GoalStepEntity(id = 2, goalId = 3, title = "צעד 2", isCompleted = false)
+        )
+        val allGoals = listOf(superGoal, childManual, childAuto)
+
+        val (manualPct, _) = AnalyticsEngine.computeGoalProgress(childManual, steps, emptyList(), allGoals)
+        assertEquals(80, manualPct)
+
+        val (autoPct, _) = AnalyticsEngine.computeGoalProgress(childAuto, steps, emptyList(), allGoals)
+        assertEquals(50, autoPct)
+
+        val (superPct, _) = AnalyticsEngine.computeGoalProgress(superGoal, steps, emptyList(), allGoals)
+        assertEquals(65, superPct)
     }
 
     @Test

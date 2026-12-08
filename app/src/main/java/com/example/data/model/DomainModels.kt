@@ -9,10 +9,15 @@ import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Savings
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.WorkOutline
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import java.util.Calendar
 
 enum class GrowthDomain(
     val titleHe: String,
@@ -95,6 +100,41 @@ enum class TaskPriority(val titleHe: String, val weight: Int) {
     }
 }
 
+enum class TaskStatus(val titleHe: String) {
+    OPEN("פתוחה"),
+    COMPLETED("הושלמה"),
+    CANCELLED("בוטלה");
+
+    companion object {
+        fun fromKey(key: String?, isCompletedFallback: Boolean = false): TaskStatus {
+            return entries.firstOrNull { it.name == key }
+                ?: if (isCompletedFallback) COMPLETED else OPEN
+        }
+    }
+}
+
+enum class GoalLevel(val titleHe: String, val subtitleHe: String) {
+    SUPER_GOAL("מטרת על", "שאיפה אסטרטגית גדולה של החיים (מאגדת יעדים ומשימות)"),
+    GOAL("יעד", "יעד מדיד וברור — עצמאי או מקושר למטרת על");
+
+    companion object {
+        fun fromKey(key: String?): GoalLevel {
+            return entries.firstOrNull { it.name == key || it.titleHe == key } ?: GOAL
+        }
+    }
+}
+
+enum class GoalProgressMode(val titleHe: String) {
+    AUTO("אוטומטי (מצעדים ומשימות)"),
+    MANUAL("מדידה ידנית");
+
+    companion object {
+        fun fromKey(key: String?): GoalProgressMode {
+            return entries.firstOrNull { it.name == key } ?: AUTO
+        }
+    }
+}
+
 enum class GoalHorizon(val titleHe: String) {
     SHORT("טווח קצר"),
     MEDIUM("טווח בינוני"),
@@ -122,7 +162,7 @@ enum class GoalStatus(val titleHe: String) {
 enum class HabitFrequency(val titleHe: String) {
     DAILY("יומי"),
     WEEKLY("שבועי"),
-    CUSTOM("מותאם אישית");
+    CUSTOM("ימים קבועים");
 
     companion object {
         fun fromKey(key: String?): HabitFrequency {
@@ -131,15 +171,57 @@ enum class HabitFrequency(val titleHe: String) {
     }
 }
 
+enum class DayOfWeekHe(val calendarDay: Int, val shortLabel: String, val fullLabel: String) {
+    SUNDAY(Calendar.SUNDAY, "א׳", "ראשון"),
+    MONDAY(Calendar.MONDAY, "ב׳", "שני"),
+    TUESDAY(Calendar.TUESDAY, "ג׳", "שלישי"),
+    WEDNESDAY(Calendar.WEDNESDAY, "ד׳", "רביעי"),
+    THURSDAY(Calendar.THURSDAY, "ה׳", "חמישי"),
+    FRIDAY(Calendar.FRIDAY, "ו׳", "שישי"),
+    SATURDAY(Calendar.SATURDAY, "ש׳", "שבת");
+
+    companion object {
+        fun parseCsv(csv: String): Set<Int> {
+            val parsed = csv.split(",")
+                .mapNotNull { it.trim().toIntOrNull() }
+                .filter { it in 1..7 }
+                .toSet()
+            return if (parsed.isEmpty()) entries.map { it.calendarDay }.toSet() else parsed
+        }
+    }
+}
+
 enum class ChallengeStatus(val titleHe: String) {
     PROPOSED("הצעה לאישור"),
     ACTIVE("פעיל"),
+    PAUSED("מושהה"),
     COMPLETED("הושלם"),
     STOPPED("הופסק");
 
     companion object {
         fun fromKey(key: String?): ChallengeStatus {
             return entries.firstOrNull { it.name == key } ?: ACTIVE
+        }
+    }
+}
+
+enum class ChallengeCategory(
+    val titleHe: String,
+    val defaultDomain: GrowthDomain,
+    val icon: ImageVector
+) {
+    SELF_DISCIPLINE("משמעת עצמית", GrowthDomain.SELF_MASTERY, Icons.Rounded.Shield),
+    LEARNING("למידה", GrowthDomain.LEARNING_GROWTH, Icons.AutoMirrored.Rounded.MenuBook),
+    PRODUCTIVITY("פרודוקטיביות", GrowthDomain.CAREER_MONEY, Icons.Rounded.TaskAlt),
+    FITNESS("כושר", GrowthDomain.BODY_ENERGY, Icons.Rounded.FitnessCenter),
+    HABITS("הרגלים", GrowthDomain.BODY_ENERGY, Icons.Rounded.Refresh),
+    PERSONAL_GROWTH("התפתחות אישית", GrowthDomain.IDENTITY_MEANING, Icons.Rounded.AutoAwesome),
+    TIME_MANAGEMENT("ניהול זמן", GrowthDomain.SELF_MASTERY, Icons.Rounded.Schedule),
+    FINANCE("פיננסים", GrowthDomain.CAREER_MONEY, Icons.Rounded.Savings);
+
+    companion object {
+        fun fromKey(key: String?): ChallengeCategory {
+            return entries.firstOrNull { it.name == key || it.titleHe == key } ?: SELF_DISCIPLINE
         }
     }
 }
@@ -174,6 +256,14 @@ enum class MemoryCategory(
         fun fromKey(key: String?): MemoryCategory {
             return entries.firstOrNull { it.name == key } ?: FACT
         }
+
+        fun parseAllowedCsv(csv: String): Set<MemoryCategory> {
+            if (csv.isBlank()) return entries.toSet()
+            val set = csv.split(",").mapNotNull { key ->
+                entries.firstOrNull { it.name == key.trim() }
+            }.toSet()
+            return if (set.isEmpty()) entries.toSet() else set
+        }
     }
 }
 
@@ -191,8 +281,8 @@ enum class CoachMode(
         icon = Icons.Rounded.WbSunny,
         starterPrompts = listOf(
             "עזור לי לבחור את שלושת העיקריים להיום",
-            "היום אני הולך לשיעור נהיגה במקום לעבודה",
-            "יש לי 3 שעות פנויות היום — איך לנצל אותן?"
+            "היום אני הולך לשיעור נהיגה במקום לעבודה — התאם את הלו״ז",
+            "בנה לי תוכנית שבועית להשגת המטרה המרכזית שלי"
         )
     ),
     FOCUS(

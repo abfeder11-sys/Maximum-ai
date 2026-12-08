@@ -4,15 +4,19 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.example.data.model.ChallengeCategory
 import com.example.data.model.ChallengeStatus
 import com.example.data.model.DailyThreeSlot
 import com.example.data.model.GoalHorizon
+import com.example.data.model.GoalLevel
+import com.example.data.model.GoalProgressMode
 import com.example.data.model.GoalStatus
 import com.example.data.model.GrowthDomain
 import com.example.data.model.HabitFrequency
 import com.example.data.model.MemoryCategory
 import com.example.data.model.MemorySource
 import com.example.data.model.TaskPriority
+import com.example.data.model.TaskStatus
 
 @Entity(tableName = "tasks")
 data class TaskEntity(
@@ -20,7 +24,7 @@ data class TaskEntity(
     val title: String,
     val notes: String = "",
     val domain: String = GrowthDomain.SELF_MASTERY.name,
-    val scheduledDate: String, // YYYY-MM-DD
+    val scheduledDate: String, // YYYY-MM-DD or "" when unscheduled backlog
     val scheduledTime: String? = null, // HH:mm or null
     val isMostImportant: Boolean = false,
     val isCompleted: Boolean = false,
@@ -34,7 +38,33 @@ data class TaskEntity(
     val estimatedMinutes: Int = 25,
     val deadlineDate: String? = null,
     val goalId: Long? = null,
-    val isMinimumDayAction: Boolean = false
+    val isMinimumDayAction: Boolean = false,
+    val status: String = TaskStatus.OPEN.name,
+    val challengeId: Long? = null
+) {
+    val resolvedStatus: TaskStatus
+        get() = TaskStatus.fromKey(status, isCompletedFallback = isCompleted)
+}
+
+@Entity(
+    tableName = "task_status_history",
+    foreignKeys = [
+        ForeignKey(
+            entity = TaskEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["taskId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("taskId")]
+)
+data class TaskStatusHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val taskId: Long,
+    val fromStatus: String,
+    val toStatus: String,
+    val note: String = "",
+    val changedAt: Long = System.currentTimeMillis()
 )
 
 @Entity(tableName = "goals")
@@ -50,7 +80,13 @@ data class GoalEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val priority: String = TaskPriority.MEDIUM.name,
     val status: String = GoalStatus.ACTIVE.name,
-    val notes: String = ""
+    val notes: String = "",
+    val level: String = GoalLevel.GOAL.name,
+    val parentGoalId: Long? = null,
+    val successMetric: String = "",
+    val progressMode: String = GoalProgressMode.AUTO.name,
+    val manualProgressPercent: Int = 0,
+    val startDate: String = ""
 )
 
 @Entity(
@@ -73,6 +109,26 @@ data class GoalStepEntity(
     val sortOrder: Int = 0
 )
 
+@Entity(
+    tableName = "goal_progress_logs",
+    foreignKeys = [
+        ForeignKey(
+            entity = GoalEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["goalId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("goalId")]
+)
+data class GoalProgressLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val goalId: Long,
+    val progressPercent: Int,
+    val note: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
 @Entity(tableName = "habits")
 data class HabitEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -85,7 +141,9 @@ data class HabitEntity(
     val frequencyType: String = HabitFrequency.WEEKLY.name,
     val reminderEnabled: Boolean = false,
     val reminderHour: Int = 19,
-    val reminderMinute: Int = 0
+    val reminderMinute: Int = 0,
+    val scheduledDaysCsv: String = "1,2,3,4,5,6,7",
+    val scheduledTime: String? = null
 )
 
 @Entity(
@@ -178,7 +236,13 @@ data class ChallengeEntity(
     val completedDatesCsv: String = "",
     val status: String = ChallengeStatus.ACTIVE.name,
     val isCoachProposed: Boolean = false,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val category: String = ChallengeCategory.SELF_DISCIPLINE.name,
+    val goalDescription: String = "",
+    val presetId: String? = null,
+    val dailyTaskTitle: String = "",
+    val tasksCsv: String = "",
+    val integrateInSchedule: Boolean = true
 )
 
 @Entity(tableName = "focus_sessions")
@@ -199,4 +263,16 @@ data class DomainNoteEntity(
     @PrimaryKey val domain: String,
     val note: String = "",
     val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "personal_reminders")
+data class PersonalReminderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val note: String = "",
+    val hour: Int = 9,
+    val minute: Int = 0,
+    val daysCsv: String = "1,2,3,4,5,6,7",
+    val isEnabled: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis()
 )

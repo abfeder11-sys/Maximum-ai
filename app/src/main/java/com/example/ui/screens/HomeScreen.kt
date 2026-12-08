@@ -31,9 +31,13 @@ import androidx.compose.material.icons.rounded.Book
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.NightlightRound
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Schedule
@@ -45,6 +49,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +58,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -74,19 +80,27 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ai.ProposedAction
+import com.example.data.analytics.AnalyticsEngine
+import com.example.data.analytics.DailyQuoteProvider
 import com.example.data.analytics.PerformanceReport
 import com.example.data.local.DailyCheckInEntity
 import com.example.data.local.DomainNoteEntity
 import com.example.data.local.GoalEntity
+import com.example.data.local.GoalStepEntity
 import com.example.data.local.HabitEntity
 import com.example.data.local.HabitLogEntity
 import com.example.data.local.TaskEntity
 import com.example.data.model.DailyThreeSlot
 import com.example.data.model.GrowthDomain
+import com.example.data.model.NaturalTaskDraft
 import com.example.data.model.TaskPriority
+import com.example.data.model.TaskStatus
 import com.example.ui.DailyThreeSuggestState
+import com.example.ui.components.AchievementsDialog
 import com.example.ui.components.DailyCheckInDialog
+import com.example.ui.components.NaturalLanguageTaskDialog
 import com.example.ui.components.TaskEditorDialog
+import com.example.ui.components.VerticalDayTimelineCard
 import com.example.ui.theme.MaxLime
 import com.example.ui.theme.MaxOnLime
 import com.example.ui.theme.MaxSkyBlue
@@ -98,12 +112,13 @@ import com.example.util.DateUtils
 @Composable
 fun HomeScreen(
     userName: String,
+    selectedDateKey: String,
     todayKey: String,
     tomorrowKey: String,
     todayCheckIn: DailyCheckInEntity?,
-    todayTasks: List<TaskEntity>,
-    tomorrowTasks: List<TaskEntity>,
+    allTasks: List<TaskEntity>,
     activeGoals: List<GoalEntity>,
+    allGoalSteps: List<GoalStepEntity>,
     activeHabits: List<HabitEntity>,
     habitLogs: List<HabitLogEntity>,
     domainNotes: List<DomainNoteEntity>,
@@ -111,42 +126,98 @@ fun HomeScreen(
     coachInsight: String,
     isMinimumDayActive: Boolean,
     dailyThreeSuggestState: DailyThreeSuggestState,
+    naturalTaskPreview: NaturalTaskDraft?,
+    naturalTaskParsing: Boolean,
+    onSelectDate: (String) -> Unit,
+    onShiftDate: (Int) -> Unit,
     onSaveCheckIn: (Int, String, String, String) -> Unit,
+    onParseNaturalTask: (String) -> Unit,
+    onUpdateNaturalPreview: (NaturalTaskDraft) -> Unit,
+    onConfirmNaturalPreview: (NaturalTaskDraft) -> Unit,
+    onDismissNaturalPreview: () -> Unit,
     onAddTask: (
         String, String, GrowthDomain, String, String?, Boolean, Boolean, String?,
         DailyThreeSlot, TaskPriority, Int, String?, Long?, Boolean
     ) -> Unit,
     onUpdateTask: (TaskEntity) -> Unit,
     onToggleTask: (TaskEntity) -> Unit,
+    onPostponeTaskToDate: (TaskEntity, String) -> Unit,
+    onToggleHabitForDate: (Long, String) -> Unit,
     onRequestAiDailyThree: () -> Unit,
     onConfirmDailyThree: (List<ProposedAction>) -> Unit,
     onDismissDailyThree: () -> Unit,
     onSaveDomainNote: (GrowthDomain, String) -> Unit,
     onToggleMinimumDay: () -> Unit,
+    onStartFocusForTask: (TaskEntity) -> Unit,
+    onOpenDayReview: () -> Unit,
     onOpenPlanner: () -> Unit,
     onOpenFocus: () -> Unit,
     onOpenJournal: () -> Unit,
     onOpenGoals: () -> Unit,
+    onOpenGoalDetail: (Long) -> Unit,
+    onOpenProgress: () -> Unit,
     onOpenCoachWithPrompt: (String?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showCheckInDialog by remember { mutableStateOf(false) }
     var showTaskDialog by remember { mutableStateOf(false) }
     var defaultSlotForDialog by remember { mutableStateOf(DailyThreeSlot.NONE) }
+    var defaultTimeForDialog by remember { mutableStateOf<String?>(null) }
     var editingTask by remember { mutableStateOf<TaskEntity?>(null) }
     var selectedDomainForSheet by remember { mutableStateOf<GrowthDomain?>(null) }
+    var showAchievementsDialog by remember { mutableStateOf(false) }
+    var showFullHours by remember { mutableStateOf(false) }
+    var showHabitsInTimeline by remember { mutableStateOf(true) }
+    var showUndatedBacklog by remember { mutableStateOf(false) }
+    var quickAddText by remember { mutableStateOf("") }
 
-    val completedTodayTasks = todayTasks.count { it.isCompleted }
-    val remainingTodayTasks = todayTasks.count { !it.isCompleted }
-    val todayHabitsDone = habitLogs.count { it.date == todayKey && it.completed }
-    val totalCommitments = todayTasks.size + activeHabits.size
-    val completedCommitments = completedTodayTasks + todayHabitsDone
+    val yesterdayKey = remember(todayKey) { DateUtils.yesterdayKey() }
+
+    val dayTasks = remember(allTasks, selectedDateKey) {
+        allTasks.filter {
+            it.scheduledDate == selectedDateKey && it.resolvedStatus != TaskStatus.CANCELLED
+        }
+    }
+    val unscheduledDayTasks = remember(dayTasks) {
+        dayTasks.filter { it.scheduledTime.isNullOrBlank() }
+    }
+    val undatedTasks = remember(allTasks) {
+        allTasks.filter { it.scheduledDate.isBlank() && it.resolvedStatus == TaskStatus.OPEN }
+    }
+    val tomorrowTasksCount = remember(allTasks, tomorrowKey) {
+        allTasks.count { it.scheduledDate == tomorrowKey && it.resolvedStatus != TaskStatus.CANCELLED }
+    }
+
+    val unfinishedForReviewCount = remember(allTasks, todayKey) {
+        allTasks.count {
+            it.resolvedStatus == TaskStatus.OPEN &&
+                it.scheduledDate.isNotBlank() &&
+                it.scheduledDate <= todayKey
+        }
+    }
+
+    val completedDayTasks = dayTasks.count { it.isCompleted }
+    val remainingDayTasks = dayTasks.count { !it.isCompleted }
+    val dayHabitsDone = habitLogs.count { it.date == selectedDateKey && it.completed }
+    val totalCommitments = dayTasks.size + activeHabits.size
+    val completedCommitments = completedDayTasks + dayHabitsDone
     val dailyProgress = if (totalCommitments > 0) {
         (completedCommitments.toFloat() / totalCommitments).coerceIn(0f, 1f)
     } else 0f
 
-    val nextAction = remember(todayTasks) {
-        todayTasks
+    val currentMin = DateUtils.currentMinutesOfDay()
+    val activeNowTask = remember(dayTasks, selectedDateKey, todayKey, currentMin) {
+        if (selectedDateKey != todayKey) null
+        else dayTasks.firstOrNull { t ->
+            if (t.isCompleted) return@firstOrNull false
+            val start = DateUtils.parseTimeMinutes(t.scheduledTime) ?: return@firstOrNull false
+            val end = start + t.estimatedMinutes
+            currentMin in start until end
+        }
+    }
+
+    val nextAction = remember(dayTasks, activeNowTask) {
+        activeNowTask ?: dayTasks
             .filter { !it.isCompleted }
             .sortedWith(
                 compareBy<TaskEntity> { it.scheduledTime.isNullOrBlank() }
@@ -156,63 +227,113 @@ fun HomeScreen(
             .firstOrNull()
     }
 
+    val dailyQuote = remember(selectedDateKey) { DailyQuoteProvider.quoteForDate(selectedDateKey) }
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .testTag("home_lazy_column"),
         contentPadding = PaddingValues(18.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // A. Greeting + Check-in Pill
+        // 1. Greeting, Date & Check-In Pill
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = DateUtils.currentGreetingHe(userName),
-                        style = MaterialTheme.typography.headlineMedium
-                    )
-                    Text(
-                        text = DateUtils.hebrewTodayFormatted(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(
-                        1.dp,
-                        if (todayCheckIn == null) MaxLime.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline
-                    ),
-                    modifier = Modifier
-                        .clickable { showCheckInDialog = true }
-                        .testTag("daily_checkin_card")
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.WbSunny,
-                            contentDescription = "בדיקת מצב",
-                            tint = if (todayCheckIn == null) MaxLime else MaxSkyBlue,
-                            modifier = Modifier.size(16.dp)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = DateUtils.currentGreetingHe(userName),
+                            style = MaterialTheme.typography.headlineMedium
                         )
                         Text(
-                            text = todayCheckIn?.let { "${it.moodState} · ${it.energyLevel}/5" } ?: "צ׳ק-אין יומי",
-                            style = MaterialTheme.typography.labelMedium
+                            text = DateUtils.hebrewDateFormatted(selectedDateKey),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (todayCheckIn == null) MaxLime.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline
+                        ),
+                        modifier = Modifier
+                            .clickable { showCheckInDialog = true }
+                            .testTag("daily_checkin_card")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.WbSunny,
+                                contentDescription = "בדיקת מצב",
+                                tint = if (todayCheckIn == null) MaxLime else MaxSkyBlue,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = todayCheckIn?.let { "${it.moodState} · ${it.energyLevel}/5" } ?: "צ׳ק-אין יומי",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                }
+
+                // Day Switcher Strip (Yesterday / Today / Tomorrow + Prev/Next arrows)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IconButton(
+                        onClick = { onShiftDate(-1) },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = "יום קודם")
+                    }
+                    FilterChip(
+                        selected = selectedDateKey == yesterdayKey,
+                        onClick = { onSelectDate(yesterdayKey) },
+                        label = { Text("אתמול") }
+                    )
+                    FilterChip(
+                        selected = selectedDateKey == todayKey,
+                        onClick = { onSelectDate(todayKey) },
+                        label = { Text("היום") },
+                        modifier = Modifier.testTag("home_date_today_chip")
+                    )
+                    FilterChip(
+                        selected = selectedDateKey == tomorrowKey,
+                        onClick = { onSelectDate(tomorrowKey) },
+                        label = { Text("מחר") },
+                        modifier = Modifier.testTag("home_date_tomorrow_chip")
+                    )
+                    if (selectedDateKey !in setOf(yesterdayKey, todayKey, tomorrowKey)) {
+                        FilterChip(
+                            selected = true,
+                            onClick = {},
+                            label = { Text(selectedDateKey) }
+                        )
+                    }
+                    IconButton(
+                        onClick = { onShiftDate(1) },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(Icons.Rounded.ChevronLeft, contentDescription = "יום הבא")
                     }
                 }
             }
         }
 
-        // B. Daily Progress Hero + H. Daily Status strip
+        // 2. Daily Progress Hero + Stats
         item {
             Card(
                 shape = MaterialTheme.shapes.large,
@@ -225,7 +346,7 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        Box(modifier = Modifier.size(74.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(72.dp), contentAlignment = Alignment.Center) {
                             val track = MaterialTheme.colorScheme.surfaceVariant
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 drawArc(
@@ -251,22 +372,21 @@ fun HomeScreen(
                         }
 
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("התקדמות יומית", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "התקדמות — ${DateUtils.relativeDayBadgeHe(selectedDateKey, todayKey)}",
+                                style = MaterialTheme.typography.titleMedium
+                            )
                             Text(
                                 text = if (totalCommitments == 0) {
-                                    "הוסף משימות או Daily 3 כדי להתחיל למדוד."
+                                    "הוסף פעולה ללוח היום או הגדר Daily 3."
                                 } else {
-                                    "$completedCommitments מתוך $totalCommitments מחויבויות הושלמו היום"
+                                    "$completedCommitments מתוך $totalCommitments מחויבויות הושלמו"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             if (isMinimumDayActive) {
-                                Text(
-                                    text = "מצב יום מינימום פעיל",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaxLime
-                                )
+                                Text("מצב יום מינימום פעיל", style = MaterialTheme.typography.labelSmall, color = MaxLime)
                             }
                         }
                     }
@@ -277,16 +397,265 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        StatusCounter("הושלמו", "$completedTodayTasks", MaxSuccess)
-                        StatusCounter("נותרו", "$remainingTodayTasks", MaxSkyBlue)
+                        StatusCounter("הושלמו", "$completedDayTasks", MaxSuccess)
+                        StatusCounter("נותרו", "$remainingDayTasks", MaxSkyBlue)
                         StatusCounter("רצף ימים", "${performanceReport.gamification.currentStreak}", MaxLime)
-                        StatusCounter("מחר", "${tomorrowTasks.size}", MaterialTheme.colorScheme.onSurfaceVariant)
+                        StatusCounter("מחר", "$tomorrowTasksCount", MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
         }
 
-        // G. Quick Actions Bar
+        // 3. Active Now / Next Activity Card
+        item {
+            Card(
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(
+                    1.dp,
+                    if (activeNowTask != null) MaxLime.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outline
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        if (nextAction != null) editingTask = nextAction else onOpenPlanner()
+                    }
+                    .testTag("next_action_card")
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        tint = if (activeNowTask != null) MaxLime else MaxSkyBlue,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (activeNowTask != null) "קורה עכשיו" else "הפעולה הבאה",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (activeNowTask != null) MaxLime else MaxSkyBlue
+                        )
+                        Text(
+                            text = nextAction?.title ?: "אין משימות פתוחות בתאריך זה",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        if (nextAction != null) {
+                            val timePart = nextAction.scheduledTime?.let { "בשעה $it · " } ?: ""
+                            Text(
+                                text = "${timePart}עדיפות ${TaskPriority.fromKey(nextAction.priority).titleHe} · ${nextAction.estimatedMinutes} דק׳",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (nextAction != null) {
+                        IconButton(onClick = { onStartFocusForTask(nextAction) }) {
+                            Icon(Icons.Rounded.CenterFocusStrong, contentDescription = "התחל מיקוד", tint = MaxSkyBlue)
+                        }
+                        IconButton(onClick = { onToggleTask(nextAction) }) {
+                            Icon(Icons.Rounded.RadioButtonUnchecked, contentDescription = "סמן כהושלם", tint = MaxLime)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Natural Language Quick Add
+        item {
+            Card(
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("הוספה מהירה בשפה טבעית", style = MaterialTheme.typography.labelLarge, color = MaxLime)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = quickAddText,
+                            onValueChange = { quickAddText = it },
+                            placeholder = { Text("למשל: מחר ב-18:00 ללמוד אנגלית שעה") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = MaxLime.copy(alpha = 0.7f),
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                            ),
+                            modifier = Modifier.weight(1f).testTag("home_nlp_input")
+                        )
+                        Button(
+                            onClick = {
+                                if (quickAddText.isNotBlank()) {
+                                    onParseNaturalTask(quickAddText)
+                                    quickAddText = ""
+                                }
+                            },
+                            enabled = quickAddText.isNotBlank(),
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = MaxLime, contentColor = MaxOnLime),
+                            modifier = Modifier.testTag("home_nlp_submit_button")
+                        ) {
+                            Text("שבץ")
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Vertical Hourly Timeline
+        item {
+            VerticalDayTimelineCard(
+                selectedDateKey = selectedDateKey,
+                todayKey = todayKey,
+                dayTasks = dayTasks,
+                scheduledHabits = activeHabits,
+                habitLogs = habitLogs,
+                showHabitsInTimeline = showHabitsInTimeline,
+                showFullHours = showFullHours,
+                onToggleShowFullHours = { showFullHours = !showFullHours },
+                onToggleShowHabits = { showHabitsInTimeline = !showHabitsInTimeline },
+                onToggleTask = onToggleTask,
+                onEditTask = { editingTask = it },
+                onStartFocusForTask = onStartFocusForTask,
+                onToggleHabitForDate = { habitId -> onToggleHabitForDate(habitId, selectedDateKey) },
+                onAddActivityAtHour = { hourStr ->
+                    defaultSlotForDialog = DailyThreeSlot.NONE
+                    defaultTimeForDialog = hourStr
+                    showTaskDialog = true
+                }
+            )
+        }
+
+        // 6. Unscheduled Day Tasks + Undated Backlog
+        if (unscheduledDayTasks.isNotEmpty() || undatedTasks.isNotEmpty()) {
+            item {
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("משימות להיום ללא שעה (${unscheduledDayTasks.size})", style = MaterialTheme.typography.titleMedium)
+                            if (undatedTasks.isNotEmpty()) {
+                                TextButton(onClick = { showUndatedBacklog = !showUndatedBacklog }) {
+                                    Text(if (showUndatedBacklog) "הסתר ללא תאריך" else "ללא תאריך (${undatedTasks.size})")
+                                }
+                            }
+                        }
+
+                        if (unscheduledDayTasks.isEmpty()) {
+                            Text("כל משימות היום משובצות בציר הזמן.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            unscheduledDayTasks.forEach { task ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { editingTask = task }
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    IconButton(onClick = { onToggleTask(task) }, modifier = Modifier.minimumInteractiveComponentSize()) {
+                                        Icon(
+                                            imageVector = if (task.isCompleted) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                            contentDescription = "סמן",
+                                            tint = if (task.isCompleted) MaxSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = task.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None
+                                        )
+                                        Text(
+                                            text = "${GrowthDomain.fromKey(task.domain).titleHe} · ${task.estimatedMinutes} דק׳",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        onClick = { editingTask = task }
+                                    ) {
+                                        Text("שבץ שעה", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        if (showUndatedBacklog && undatedTasks.isNotEmpty()) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                            Text("ללא תאריך (Backlog):", style = MaterialTheme.typography.labelLarge, color = MaxSkyBlue)
+                            undatedTasks.take(6).forEach { task ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(task.title, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                    TextButton(onClick = { onPostponeTaskToDate(task, selectedDateKey) }) {
+                                        Text("להיום")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 7. End-of-Day Review Trigger Banner
+        item {
+            Card(
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(
+                    1.dp,
+                    if (unfinishedForReviewCount > 0) MaxWarning.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenDayReview)
+                    .testTag("home_open_day_review_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.NightlightRound, contentDescription = null, tint = if (unfinishedForReviewCount > 0) MaxWarning else MaxSkyBlue)
+                        Column {
+                            Text("סקירת סוף יום", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = if (unfinishedForReviewCount > 0) {
+                                    "יש $unfinishedForReviewCount משימות פתוחות להחליט מה עושים איתן"
+                                } else {
+                                    "סגור את היום, סכם תובנות והכן את מחר"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Icon(Icons.Rounded.ChevronLeft, contentDescription = "פתח סקירת יום", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+
+        // 8. Quick Actions Bar
         item {
             Row(
                 modifier = Modifier
@@ -296,6 +665,7 @@ fun HomeScreen(
             ) {
                 QuickActionPill(Icons.Rounded.Add, "משימה", tag = "home_add_task_button") {
                     defaultSlotForDialog = DailyThreeSlot.NONE
+                    defaultTimeForDialog = null
                     showTaskDialog = true
                 }
                 QuickActionPill(Icons.Rounded.CalendarMonth, "מתכנן יומי", tag = "home_open_planner_button", onClick = onOpenPlanner)
@@ -304,7 +674,7 @@ fun HomeScreen(
                     onOpenCoachWithPrompt(null)
                 }
                 QuickActionPill(Icons.Rounded.Book, "יומן", tag = "home_open_journal_button", onClick = onOpenJournal)
-                QuickActionPill(Icons.Rounded.Flag, "מטרה", tag = "home_open_goals_button", onClick = onOpenGoals)
+                QuickActionPill(Icons.Rounded.Flag, "מטרות", tag = "home_open_goals_button", onClick = onOpenGoals)
                 QuickActionPill(
                     Icons.Rounded.BatteryChargingFull,
                     if (isMinimumDayActive) "צא ממינימום" else "יום מינימום",
@@ -314,7 +684,7 @@ fun HomeScreen(
             }
         }
 
-        // C. DAILY 3 (FUTURE, RESPONSIBILITY, SELF)
+        // 9. DAILY 3 (FUTURE, RESPONSIBILITY, SELF)
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -345,7 +715,7 @@ fun HomeScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 DailyThreeSlot.activeSlots.forEach { slot ->
-                    val slotTask = todayTasks.firstOrNull { it.dailyThreeSlot == slot.name }
+                    val slotTask = dayTasks.firstOrNull { it.dailyThreeSlot == slot.name }
                     DailyThreeSlotCard(
                         slot = slot,
                         task = slotTask,
@@ -354,6 +724,7 @@ fun HomeScreen(
                                 editingTask = slotTask
                             } else {
                                 defaultSlotForDialog = slot
+                                defaultTimeForDialog = null
                                 showTaskDialog = true
                             }
                         },
@@ -363,55 +734,116 @@ fun HomeScreen(
             }
         }
 
-        // D. Next Action
+        // 10. Compact Goals Summary Card
         item {
             Card(
-                shape = MaterialTheme.shapes.medium,
+                shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        if (nextAction != null) editingTask = nextAction else onOpenPlanner()
-                    }
-                    .testTag("next_action_card")
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(
-                        Icons.Rounded.Schedule,
-                        contentDescription = null,
-                        tint = MaxSkyBlue,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("הפעולה הבאה", style = MaterialTheme.typography.labelMedium, color = MaxSkyBlue)
-                        Text(
-                            text = nextAction?.title ?: "אין משימות פתוחות להיום",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        if (nextAction != null) {
-                            val timePart = nextAction.scheduledTime?.let { "בשעה $it · " } ?: ""
-                            Text(
-                                text = "${timePart}עדיפות ${TaskPriority.fromKey(nextAction.priority).titleHe} · ${nextAction.estimatedMinutes} דק׳",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("מטרות פעילות (${activeGoals.size})", style = MaterialTheme.typography.titleMedium)
+                        TextButton(onClick = onOpenGoals) { Text("כל המטרות") }
                     }
-                    if (nextAction != null) {
-                        IconButton(onClick = { onToggleTask(nextAction) }) {
-                            Icon(Icons.Rounded.RadioButtonUnchecked, contentDescription = "סמן כהושלם", tint = MaxLime)
+                    if (activeGoals.isEmpty()) {
+                        Text("עדיין לא הוגדרו מטרות — צור מטרת על או יעד ראשון.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        activeGoals.take(3).forEach { goal ->
+                            val (pct, detail) = AnalyticsEngine.computeGoalProgress(goal, allGoalSteps, allTasks, activeGoals)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onOpenGoalDetail(goal.id) }
+                                    .padding(vertical = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(goal.title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("$pct%", style = MaterialTheme.typography.labelMedium, color = MaxLime)
+                                }
+                                LinearProgressIndicator(
+                                    progress = { (pct / 100f).coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                                    color = GrowthDomain.fromKey(goal.domain).accentColor,
+                                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                                )
+                                Text(detail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
                 }
             }
         }
 
-        // F. Coach Insight
+        // 11. Streak Card (clickable -> Achievements) + Quick Weekly Stats + Daily Quote
+        item {
+            val g = performanceReport.gamification
+            val wk = performanceReport.weeklyComparison
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Card(
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaxLime.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showAchievementsDialog = true }
+                        .testTag("home_streak_card")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = MaxLime, modifier = Modifier.size(28.dp))
+                            Column {
+                                Text("רצף נוכחי: ${g.currentStreak} ימים · שיא: ${g.bestStreak}", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "דרגה ${g.level} (${g.levelTitleHe}) · לחץ להישגים",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Icon(Icons.Rounded.ChevronLeft, contentDescription = "הישגים")
+                    }
+                }
+
+                Card(
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenProgress)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceAround
+                    ) {
+                        StatusCounter("משימות השבוע", "${wk.thisWeekCompletedTasks}/${wk.thisWeekTotalTasks}", MaxLime)
+                        StatusCounter("הרגלים השבוע", "${wk.thisWeekHabitChecks}", MaxSkyBlue)
+                        StatusCounter("דקות פעילות", "${wk.thisWeekActivityMinutes}", MaxSuccess)
+                    }
+                }
+
+                Card(
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.FormatQuote, contentDescription = null, tint = MaxLime, modifier = Modifier.size(18.dp))
+                        Text(dailyQuote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+            }
+        }
+
+        // 12. Coach Insight
         item {
             Card(
                 shape = MaterialTheme.shapes.medium,
@@ -435,7 +867,7 @@ fun HomeScreen(
             }
         }
 
-        // E. 6 Life Domains
+        // 13. 6 Life Domains
         item {
             Text("6 תחומי החיים שלך", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(8.dp))
@@ -490,7 +922,7 @@ fun HomeScreen(
         }
     }
 
-    // Domain Detail Sheet with Goals, Activity, and Editable Note
+    // Domain Detail Sheet
     selectedDomainForSheet?.let { domain ->
         val stats = performanceReport.domainAnalytics[domain]
         val relatedGoals = activeGoals.filter { GrowthDomain.fromKey(it.domain) == domain }
@@ -561,14 +993,19 @@ fun HomeScreen(
     if (showTaskDialog) {
         TaskEditorDialog(
             initialTask = null,
-            defaultScheduledDate = todayKey,
+            defaultScheduledDate = selectedDateKey,
             tomorrowDate = tomorrowKey,
+            defaultScheduledTime = defaultTimeForDialog,
             defaultSlot = defaultSlotForDialog,
             activeGoals = activeGoals,
-            onDismiss = { showTaskDialog = false },
+            onDismiss = {
+                showTaskDialog = false
+                defaultTimeForDialog = null
+            },
             onSave = { title, notes, domain, schedDate, schedTime, isMit, isRec, remTime, slot, priority, estMin, deadline, goalId, isMinDay ->
                 onAddTask(title, notes, domain, schedDate, schedTime, isMit, isRec, remTime, slot, priority, estMin, deadline, goalId, isMinDay)
                 showTaskDialog = false
+                defaultTimeForDialog = null
             }
         )
     }
@@ -576,7 +1013,7 @@ fun HomeScreen(
     editingTask?.let { existing ->
         TaskEditorDialog(
             initialTask = existing,
-            defaultScheduledDate = todayKey,
+            defaultScheduledDate = selectedDateKey,
             tomorrowDate = tomorrowKey,
             activeGoals = activeGoals,
             onDismiss = { editingTask = null },
@@ -601,6 +1038,25 @@ fun HomeScreen(
                 )
                 editingTask = null
             }
+        )
+    }
+
+    naturalTaskPreview?.let { draft ->
+        NaturalLanguageTaskDialog(
+            draft = draft,
+            isRefiningWithAi = naturalTaskParsing,
+            todayKey = todayKey,
+            tomorrowKey = tomorrowKey,
+            onDraftChange = onUpdateNaturalPreview,
+            onConfirm = onConfirmNaturalPreview,
+            onDismiss = onDismissNaturalPreview
+        )
+    }
+
+    if (showAchievementsDialog) {
+        AchievementsDialog(
+            gamification = performanceReport.gamification,
+            onDismiss = { showAchievementsDialog = false }
         )
     }
 

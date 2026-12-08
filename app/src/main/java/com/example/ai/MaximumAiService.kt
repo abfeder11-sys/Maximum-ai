@@ -2,6 +2,8 @@ package com.example.ai
 
 import android.content.Context
 import android.util.Log
+import com.example.data.analytics.PerformanceReport
+import com.example.data.local.ChallengeEntity
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.DailyCheckInEntity
 import com.example.data.local.GoalEntity
@@ -9,10 +11,17 @@ import com.example.data.local.HabitEntity
 import com.example.data.local.JournalEntryEntity
 import com.example.data.local.MemoryItemEntity
 import com.example.data.local.TaskEntity
+import com.example.data.model.ChallengeStatus
 import com.example.data.model.CoachMode
 import com.example.data.model.DailyThreeSlot
+import com.example.data.model.GoalHorizon
+import com.example.data.model.GoalLevel
 import com.example.data.model.GrowthDomain
 import com.example.data.model.MemoryCategory
+import com.example.data.model.NaturalLanguageTaskParser
+import com.example.data.model.NaturalTaskDraft
+import com.example.data.model.TaskPriority
+import com.example.data.model.TaskStatus
 import com.example.util.DateUtils
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
@@ -161,6 +170,61 @@ class MaximumAiService(private val context: Context? = null) {
         optionalProperties = listOf("proposedActions")
     )
 
+    private val planBuilderSchema = Schema.obj(
+        properties = mapOf(
+            "goalTitle" to Schema.string(description = "Clear goal title in Hebrew"),
+            "goalDescription" to Schema.string(description = "Short clear description of the goal"),
+            "goalLevel" to Schema.enumeration(GoalLevel.entries.map { it.name }),
+            "horizon" to Schema.enumeration(GoalHorizon.entries.map { it.name }),
+            "domain" to Schema.enumeration(GrowthDomain.entries.map { it.name }),
+            "successMetric" to Schema.string(description = "Measurable criterion for success"),
+            "deadlineDate" to Schema.string(description = "YYYY-MM-DD suggested deadline", nullable = true),
+            "coachSummary" to Schema.string(description = "Concise strategic rationale in Hebrew"),
+            "clarifyingQuestion" to Schema.string(description = "One sharp clarifying question if user goal was broad", nullable = true),
+            "steps" to Schema.array(
+                items = Schema.string(description = "Actionable milestone step in Hebrew"),
+                description = "3 to 6 ordered milestone steps"
+            ),
+            "tasks" to Schema.array(
+                description = "3 to 5 immediate scheduled tasks starting from today",
+                items = Schema.obj(
+                    properties = mapOf(
+                        "title" to Schema.string(description = "Concrete task title in Hebrew"),
+                        "scheduledDate" to Schema.string(description = "YYYY-MM-DD"),
+                        "scheduledTime" to Schema.string(description = "HH:mm optional time", nullable = true),
+                        "estimatedMinutes" to Schema.integer(description = "Duration in minutes 15..120"),
+                        "domain" to Schema.enumeration(GrowthDomain.entries.map { it.name })
+                    ),
+                    optionalProperties = listOf("scheduledTime")
+                )
+            )
+        ),
+        optionalProperties = listOf("deadlineDate", "clarifyingQuestion")
+    )
+
+    private val naturalTaskSchema = Schema.obj(
+        properties = mapOf(
+            "title" to Schema.string(description = "Clean Hebrew action title without time/date words"),
+            "scheduledDate" to Schema.string(description = "YYYY-MM-DD"),
+            "scheduledTime" to Schema.string(description = "HH:mm 24h time if specified", nullable = true),
+            "estimatedMinutes" to Schema.integer(description = "Duration in minutes"),
+            "domain" to Schema.enumeration(GrowthDomain.entries.map { it.name }),
+            "priority" to Schema.enumeration(TaskPriority.entries.map { it.name }),
+            "needsClarification" to Schema.boolean(description = "True if time or intent is genuinely ambiguous"),
+            "clarificationQuestion" to Schema.string(description = "Short Hebrew question if ambiguous", nullable = true)
+        ),
+        optionalProperties = listOf("scheduledTime", "clarificationQuestion")
+    )
+
+    private val progressInsightsSchema = Schema.obj(
+        properties = mapOf(
+            "summary" to Schema.string(description = "Grounded Hebrew summary of real user data"),
+            "strengths" to Schema.array(items = Schema.string(), description = "1 to 3 real observed strengths"),
+            "bottleneck" to Schema.string(description = "Main observed bottleneck or obstacle"),
+            "recommendation" to Schema.string(description = "One concrete realistic adjustment")
+        )
+    )
+
     private val dailyThreeSchema = Schema.obj(
         properties = mapOf(
             "futureTitle" to Schema.string(description = "Action moving toward a long-term goal"),
@@ -217,97 +281,58 @@ class MaximumAiService(private val context: Context? = null) {
     }
 
     private val primaryCoachModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = PRIMARY_MODEL,
-            generationConfig = buildConfig(coachResponseSchema, ThinkingLevel.LOW),
-            systemInstruction = content { text(coachSystemInstructionText) }
-        )
+        Firebase.ai.generativeModel(PRIMARY_MODEL, buildConfig(coachResponseSchema, ThinkingLevel.LOW), systemInstruction = content { text(coachSystemInstructionText) })
     }
-
     private val fallbackCoachModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = FALLBACK_MODEL,
-            generationConfig = buildConfig(coachResponseSchema, ThinkingLevel.MINIMAL),
-            systemInstruction = content { text(coachSystemInstructionText) }
-        )
+        Firebase.ai.generativeModel(FALLBACK_MODEL, buildConfig(coachResponseSchema, ThinkingLevel.MINIMAL), systemInstruction = content { text(coachSystemInstructionText) })
     }
-
+    private val primaryPlanModel by lazy {
+        Firebase.ai.generativeModel(PRIMARY_MODEL, buildConfig(planBuilderSchema, ThinkingLevel.LOW), systemInstruction = content { text(coachSystemInstructionText) })
+    }
+    private val fallbackPlanModel by lazy {
+        Firebase.ai.generativeModel(FALLBACK_MODEL, buildConfig(planBuilderSchema, ThinkingLevel.MINIMAL), systemInstruction = content { text(coachSystemInstructionText) })
+    }
+    private val primaryNaturalTaskModel by lazy {
+        Firebase.ai.generativeModel(PRIMARY_MODEL, buildConfig(naturalTaskSchema, ThinkingLevel.LOW))
+    }
+    private val fallbackNaturalTaskModel by lazy {
+        Firebase.ai.generativeModel(FALLBACK_MODEL, buildConfig(naturalTaskSchema, ThinkingLevel.MINIMAL))
+    }
+    private val primaryProgressInsightsModel by lazy {
+        Firebase.ai.generativeModel(PRIMARY_MODEL, buildConfig(progressInsightsSchema, ThinkingLevel.LOW), systemInstruction = content { text(coachSystemInstructionText) })
+    }
+    private val fallbackProgressInsightsModel by lazy {
+        Firebase.ai.generativeModel(FALLBACK_MODEL, buildConfig(progressInsightsSchema, ThinkingLevel.MINIMAL), systemInstruction = content { text(coachSystemInstructionText) })
+    }
     private val primaryDaily3Model by lazy {
-        Firebase.ai.generativeModel(
-            modelName = PRIMARY_MODEL,
-            generationConfig = buildConfig(dailyThreeSchema, ThinkingLevel.LOW),
-            systemInstruction = content { text(coachSystemInstructionText) }
-        )
+        Firebase.ai.generativeModel(PRIMARY_MODEL, buildConfig(dailyThreeSchema, ThinkingLevel.LOW), systemInstruction = content { text(coachSystemInstructionText) })
     }
-
     private val fallbackDaily3Model by lazy {
-        Firebase.ai.generativeModel(
-            modelName = FALLBACK_MODEL,
-            generationConfig = buildConfig(dailyThreeSchema, ThinkingLevel.MINIMAL),
-            systemInstruction = content { text(coachSystemInstructionText) }
-        )
+        Firebase.ai.generativeModel(FALLBACK_MODEL, buildConfig(dailyThreeSchema, ThinkingLevel.MINIMAL), systemInstruction = content { text(coachSystemInstructionText) })
     }
-
     private val primaryBreakdownModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = PRIMARY_MODEL,
-            generationConfig = buildConfig(breakdownSchema, ThinkingLevel.LOW),
-            systemInstruction = content { text(coachSystemInstructionText) }
-        )
+        Firebase.ai.generativeModel(PRIMARY_MODEL, buildConfig(breakdownSchema, ThinkingLevel.LOW), systemInstruction = content { text(coachSystemInstructionText) })
     }
-
     private val fallbackBreakdownModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = FALLBACK_MODEL,
-            generationConfig = buildConfig(breakdownSchema, ThinkingLevel.MINIMAL),
-            systemInstruction = content { text(coachSystemInstructionText) }
-        )
+        Firebase.ai.generativeModel(FALLBACK_MODEL, buildConfig(breakdownSchema, ThinkingLevel.MINIMAL), systemInstruction = content { text(coachSystemInstructionText) })
     }
-
     private val primarySummaryModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = PRIMARY_MODEL,
-            generationConfig = buildConfig(summarySchema, ThinkingLevel.LOW),
-            systemInstruction = content { text(coachSystemInstructionText) }
-        )
+        Firebase.ai.generativeModel(PRIMARY_MODEL, buildConfig(summarySchema, ThinkingLevel.LOW), systemInstruction = content { text(coachSystemInstructionText) })
     }
-
     private val fallbackSummaryModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = FALLBACK_MODEL,
-            generationConfig = buildConfig(summarySchema, ThinkingLevel.MINIMAL),
-            systemInstruction = content { text(coachSystemInstructionText) }
-        )
+        Firebase.ai.generativeModel(FALLBACK_MODEL, buildConfig(summarySchema, ThinkingLevel.MINIMAL), systemInstruction = content { text(coachSystemInstructionText) })
     }
-
     private val primaryChallengeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = PRIMARY_MODEL,
-            generationConfig = buildConfig(challengeSchema, ThinkingLevel.LOW),
-            systemInstruction = content { text(coachSystemInstructionText) }
-        )
+        Firebase.ai.generativeModel(PRIMARY_MODEL, buildConfig(challengeSchema, ThinkingLevel.LOW), systemInstruction = content { text(coachSystemInstructionText) })
     }
-
     private val fallbackChallengeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = FALLBACK_MODEL,
-            generationConfig = buildConfig(challengeSchema, ThinkingLevel.MINIMAL),
-            systemInstruction = content { text(coachSystemInstructionText) }
-        )
+        Firebase.ai.generativeModel(FALLBACK_MODEL, buildConfig(challengeSchema, ThinkingLevel.MINIMAL), systemInstruction = content { text(coachSystemInstructionText) })
     }
-
     private val primaryTestModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = PRIMARY_MODEL,
-            generationConfig = textConfig(ThinkingLevel.LOW)
-        )
+        Firebase.ai.generativeModel(PRIMARY_MODEL, textConfig(ThinkingLevel.LOW))
     }
-
     private val connectionTestModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = FALLBACK_MODEL,
-            generationConfig = textConfig(ThinkingLevel.MINIMAL)
-        )
+        Firebase.ai.generativeModel(FALLBACK_MODEL, textConfig(ThinkingLevel.MINIMAL))
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -365,11 +390,18 @@ class MaximumAiService(private val context: Context? = null) {
         tomorrowTasks: List<TaskEntity>,
         activeGoals: List<GoalEntity>,
         activeHabits: List<HabitEntity>,
+        activeChallenges: List<ChallengeEntity>,
         memoryItems: List<MemoryItemEntity>,
+        allowedMemoryCategories: Set<MemoryCategory>,
+        streakDays: Int,
+        weeklyCompletionRate: Int,
         sharedJournalEntry: JournalEntryEntity? = null,
         onStreamingPartialReply: (String) -> Unit
     ): CoachTurnResult {
         requireFirebaseReady()
+        val permittedMemory = memoryItems.filter {
+            MemoryCategory.fromKey(it.category) in allowedMemoryCategories
+        }
         val contextSummary = buildUserContextBlock(
             mode = mode,
             userName = userName,
@@ -379,10 +411,12 @@ class MaximumAiService(private val context: Context? = null) {
             tomorrowTasks = tomorrowTasks,
             activeGoals = activeGoals,
             activeHabits = activeHabits,
-            memoryItems = memoryItems
+            activeChallenges = activeChallenges,
+            memoryItems = permittedMemory,
+            streakDays = streakDays,
+            weeklyCompletionRate = weeklyCompletionRate
         )
 
-        // Send only compact recent history (token-efficient)
         val recentHistory: List<Content> = historyMessages.takeLast(10).map { msg ->
             content(role = if (msg.role == "user") "user" else "model") {
                 text(msg.text)
@@ -429,6 +463,130 @@ class MaximumAiService(private val context: Context? = null) {
         }
 
         return parseCoachTurnJson(rawJson)
+    }
+
+    suspend fun generateEditablePlan(
+        goalRequest: String,
+        clarificationAnswers: String = "",
+        existingGoals: List<GoalEntity>,
+        todayTasks: List<TaskEntity>,
+        activeHabits: List<HabitEntity>
+    ): CoachPlanDraft {
+        requireFirebaseReady()
+        val prompt = """
+            בנה תוכנית עבודה מציאותית, ברורה ומדידה בעברית מתוך בקשת המשתמש:
+            בקשה: $goalRequest
+            ${if (clarificationAnswers.isNotBlank()) "הבהרות מהמשתמש: $clarificationAnswers" else ""}
+
+            תאריך היום: ${DateUtils.todayKey()} | מחר: ${DateUtils.tomorrowKey()}
+            מטרות שכבר קיימות במערכת: ${existingGoals.take(6).joinToString(" | ") { it.title }.ifBlank { "אין" }}
+            עומס קיים להיום: ${todayTasks.count { it.resolvedStatus == TaskStatus.OPEN }} משימות פתוחות
+            הרגלים פעילים: ${activeHabits.take(5).joinToString(", ") { it.title }.ifBlank { "אין" }}
+
+            הנחיות:
+            - אם המטרה רחבה מדי או חסר טווח זמן / זמינות שבועית, החזר גם clarifyingQuestion חד וקצר, ועדיין תן טיוטה טובה שהמשתמש יכול לערוך.
+            - צור 3–5 צעדים (אבני דרך) ועוד 3–5 משימות קונקרטיות עם תאריכים (החל מ-${DateUtils.todayKey()}) ומשך בדקות.
+        """.trimIndent()
+
+        val rawJson = runWithFallback(primaryPlanModel, fallbackPlanModel) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                buffer.append(chunk.text.orEmpty())
+            }
+            buffer.toString()
+        }
+        if (rawJson.isBlank()) throw IllegalStateException("לא התקבלה תוכנית מהמאמן.")
+        return parsePlanDraftJson(rawJson)
+    }
+
+    suspend fun refineNaturalTaskWithAi(
+        rawText: String,
+        localFallback: NaturalTaskDraft
+    ): NaturalTaskDraft {
+        requireFirebaseReady()
+        val prompt = """
+            נתח את משפט המשתמש בעברית להוספת משימה למערכת תכנון זמן.
+            תאריך היום: ${DateUtils.todayKey()} (${DateUtils.hebrewTodayFormatted()})
+            מחר: ${DateUtils.tomorrowKey()}
+            משפט המשתמש: "$rawText"
+
+            חוקים:
+            - אל תמציא שעה אם לא נאמרה (החזר null).
+            - אם יש שעה דו-משמעית (למשל "בשעה 8" בלי לציין בוקר/ערב), סמן needsClarification=true וכתוב clarificationQuestion קצרה בעברית.
+            - קבע domain ו-priority מתאימים.
+        """.trimIndent()
+
+        val rawJson = runWithFallback(primaryNaturalTaskModel, fallbackNaturalTaskModel) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                buffer.append(chunk.text.orEmpty())
+            }
+            buffer.toString()
+        }
+        if (rawJson.isBlank()) return localFallback
+        val obj = JSONObject(rawJson)
+        val cleanTitle = obj.optString("title").trim().ifBlank { localFallback.title }
+        val date = obj.optString("scheduledDate").trim().takeIf { DateUtils.isValidDateKey(it) }
+            ?: localFallback.scheduledDate
+        val time = obj.optString("scheduledTime").trim()
+            .takeIf { it.isNotBlank() && it != "null" && DateUtils.parseTimeMinutes(it) != null }
+            ?: localFallback.scheduledTime
+        val mins = obj.optInt("estimatedMinutes", localFallback.estimatedMinutes).coerceIn(5, 240)
+        val domain = GrowthDomain.fromKey(obj.optString("domain", localFallback.domain.name))
+        val priority = TaskPriority.fromKey(obj.optString("priority", localFallback.priority.name))
+        val needsClar = obj.optBoolean("needsClarification", localFallback.needsClarification)
+        val question = obj.optString("clarificationQuestion").trim()
+            .takeIf { it.isNotBlank() && it != "null" } ?: localFallback.clarificationQuestion
+        return NaturalTaskDraft(
+            originalInput = rawText,
+            title = cleanTitle,
+            scheduledDate = date,
+            scheduledTime = time,
+            estimatedMinutes = mins,
+            domain = domain,
+            priority = priority,
+            needsClarification = needsClar,
+            clarificationQuestion = question
+        )
+    }
+
+    suspend fun generateProgressInsights(report: PerformanceReport): AiProgressInsightResult {
+        requireFirebaseReady()
+        val cmp = report.weeklyComparison
+        val activeDims = report.dimensions.filter { it.hasData }
+            .joinToString(" | ") { "${it.dimension.titleHe}: ${it.score}% (${it.detailHe})" }
+        val domains = report.domainAnalytics.values
+            .joinToString(" | ") { "${it.domain.titleHe}: ${(it.progress * 100).toInt()}% (${it.recentActivityHe})" }
+
+        val prompt = """
+            נתח את נתוני ההתקדמות האמיתיים של המשתמש והפק תובנות מדויקות בעברית (אל תמציא נתונים):
+            מדד כללי: ${report.overallIndex?.let { "$it%" } ?: "אין מספיק נתונים"}
+            ממדים: $activeDims
+            השוואה שבועית: השבוע הושלמו ${cmp.thisWeekCompletedTasks}/${cmp.thisWeekTotalTasks} משימות (${cmp.thisWeekCompletionRate}%), שבוע קודם ${cmp.prevWeekCompletedTasks}/${cmp.prevWeekTotalTasks} (${cmp.prevWeekCompletionRate}%)
+            רצף נוכחי: ${report.gamification.currentStreak} ימים | שיא: ${report.gamification.bestStreak} ימים
+            דקות מיקוד: ${report.gamification.totalFocusMinutes} | תחומים: $domains
+            נקודות לתשומת לב: ${report.attentionAreasHe.joinToString("; ").ifBlank { "אין" }}
+        """.trimIndent()
+
+        val rawJson = runWithFallback(primaryProgressInsightsModel, fallbackProgressInsightsModel) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                buffer.append(chunk.text.orEmpty())
+            }
+            buffer.toString()
+        }
+        if (rawJson.isBlank()) throw IllegalStateException("לא התקבלו תובנות AI.")
+        val obj = JSONObject(rawJson)
+        val strengthsArr = obj.optJSONArray("strengths")
+        val strengths = if (strengthsArr != null) {
+            (0 until strengthsArr.length()).mapNotNull { i -> strengthsArr.getString(i).trim().takeIf { it.isNotBlank() } }
+        } else emptyList()
+        return AiProgressInsightResult(
+            summary = obj.optString("summary").trim(),
+            strengths = strengths,
+            bottleneck = obj.optString("bottleneck").trim(),
+            recommendation = obj.optString("recommendation").trim()
+        )
     }
 
     suspend fun suggestDailyThree(
@@ -529,6 +687,7 @@ class MaximumAiService(private val context: Context? = null) {
             פרק את המטרה הבאה ל-3 עד 5 צעדים מעשיים, קטנים ומציאותיים בעברית:
             מטרה: ${goal.title}
             תיאור: ${goal.description.ifBlank { "ללא תיאור נוסף" }}
+            מדד הצלחה: ${goal.successMetric.ifBlank { "לא צוין" }}
             תחום: ${GrowthDomain.fromKey(goal.domain).titleHe}
             טווח: ${goal.horizon}
             ${if (existingSteps.isNotEmpty()) "צעדים שכבר קיימים: ${existingSteps.joinToString(", ")}" else ""}
@@ -681,24 +840,29 @@ class MaximumAiService(private val context: Context? = null) {
         tomorrowTasks: List<TaskEntity>,
         activeGoals: List<GoalEntity>,
         activeHabits: List<HabitEntity>,
-        memoryItems: List<MemoryItemEntity>
+        activeChallenges: List<ChallengeEntity>,
+        memoryItems: List<MemoryItemEntity>,
+        streakDays: Int,
+        weeklyCompletionRate: Int
     ): String {
         val facts = memoryItems.filter { it.category == MemoryCategory.FACT.name }.map { it.content }
         val values = memoryItems.filter { it.category == MemoryCategory.VALUE.name }.map { it.content }
         val strengths = memoryItems.filter { it.category == MemoryCategory.STRENGTH.name }.map { it.content }
         val challenges = memoryItems.filter { it.category == MemoryCategory.IMPROVEMENT.name }.map { it.content }
+        val lifeGoals = memoryItems.filter { it.category == MemoryCategory.LIFE_GOAL.name }.map { it.content }
         val insights = memoryItems.filter { it.category == MemoryCategory.APPROVED_INSIGHT.name }.map { it.content }
         val hypotheses = memoryItems.filter { it.category == MemoryCategory.COACH_HYPOTHESIS.name }.map { it.content }
 
         return buildString {
             if (userName.isNotBlank()) appendLine("שם המשתמש: $userName")
             if (compactContextSummary.isNotBlank()) appendLine("תקציר הקשר אישי: $compactContextSummary")
+            appendLine("מדדי פעילות: רצף נוכחי $streakDays ימים | השלמה שבועית $weeklyCompletionRate%")
             if (todayCheckIn != null) {
                 appendLine("בדיקת מצב להיום: אנרגיה ${todayCheckIn.energyLevel}/5, מצב: ${todayCheckIn.moodState}, מיקוד: ${todayCheckIn.mainFocus}, חסם: ${todayCheckIn.obstacleNote}")
             }
             appendLine(
                 "משימות להיום (${todayTasks.size}): " +
-                    todayTasks.take(12).joinToString(" | ") {
+                    todayTasks.filter { it.resolvedStatus != TaskStatus.CANCELLED }.take(12).joinToString(" | ") {
                         val slot = if (it.dailyThreeSlot != DailyThreeSlot.NONE.name) " [${DailyThreeSlot.fromKey(it.dailyThreeSlot).titleHe}]" else ""
                         "${if (it.isCompleted) "[V]" else "[ ]"} ${it.title}${it.scheduledTime?.let { t -> " ($t)" } ?: ""}$slot"
                     }.ifBlank { "אין משימות להיום" }
@@ -706,7 +870,17 @@ class MaximumAiService(private val context: Context? = null) {
             if (tomorrowTasks.isNotEmpty()) {
                 appendLine("משימות למחר: ${tomorrowTasks.take(8).joinToString(" | ") { it.title }}")
             }
-            appendLine("מטרות פעילות: ${activeGoals.take(6).joinToString(" | ") { "${it.title} (${GrowthDomain.fromKey(it.domain).titleHe})" }.ifBlank { "אין מטרות פעילות" }}")
+            appendLine(
+                "מטרות פעילות: " +
+                    activeGoals.take(8).joinToString(" | ") {
+                        val lvl = if (it.level == GoalLevel.SUPER_GOAL.name) "מטרת על" else "יעד"
+                        "$lvl: ${it.title} (${GrowthDomain.fromKey(it.domain).titleHe})"
+                    }.ifBlank { "אין מטרות פעילות" }
+            )
+            val runningChallenges = activeChallenges.filter { it.status == ChallengeStatus.ACTIVE.name }
+            if (runningChallenges.isNotEmpty()) {
+                appendLine("אתגרים פעילים: ${runningChallenges.take(4).joinToString(" | ") { "${it.title} (${it.durationDays} ימים)" }}")
+            }
             if (mode == CoachMode.PERFORMANCE || mode == CoachMode.MORNING) {
                 appendLine("הרגלים פעילים: ${activeHabits.take(6).joinToString(" | ") { it.title }.ifBlank { "אין הרגלים" }}")
             }
@@ -714,6 +888,7 @@ class MaximumAiService(private val context: Context? = null) {
             if (values.isNotEmpty()) appendLine("ערכים: ${values.take(6).joinToString("; ")}")
             if (strengths.isNotEmpty()) appendLine("חוזקות: ${strengths.take(5).joinToString("; ")}")
             if (challenges.isNotEmpty()) appendLine("אתגרים: ${challenges.take(5).joinToString("; ")}")
+            if (lifeGoals.isNotEmpty()) appendLine("שאיפות על בזיכרון: ${lifeGoals.take(4).joinToString("; ")}")
             if (insights.isNotEmpty()) appendLine("תצפיות/תובנות מאושרות: ${insights.take(6).joinToString("; ")}")
             if (hypotheses.isNotEmpty()) appendLine("השערות פתוחות של המאמן (לא עובדות!): ${hypotheses.take(4).joinToString("; ")}")
         }
@@ -722,6 +897,54 @@ class MaximumAiService(private val context: Context? = null) {
     companion object {
         const val PRIMARY_MODEL = "gemini-4-hydrogen"
         const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
+
+        fun parsePlanDraftJson(rawJson: String): CoachPlanDraft {
+            val obj = JSONObject(rawJson)
+            val stepsArr = obj.optJSONArray("steps")
+            val steps = if (stepsArr != null) {
+                (0 until stepsArr.length()).mapNotNull { i ->
+                    stepsArr.getString(i).trim().takeIf { it.isNotBlank() }
+                }
+            } else emptyList()
+
+            val tasksArr = obj.optJSONArray("tasks")
+            val tasks = if (tasksArr != null) {
+                (0 until tasksArr.length()).mapNotNull { i ->
+                    val t = tasksArr.getJSONObject(i)
+                    val title = t.optString("title").trim()
+                    if (title.isBlank()) return@mapNotNull null
+                    val rawDate = t.optString("scheduledDate").trim()
+                    val date = if (DateUtils.isValidDateKey(rawDate)) rawDate else DateUtils.offsetDateKey(i)
+                    val time = t.optString("scheduledTime").trim()
+                        .takeIf { it.isNotBlank() && it != "null" && DateUtils.parseTimeMinutes(it) != null }
+                    CoachPlanTaskDraft(
+                        id = "plan_task_${System.currentTimeMillis()}_$i",
+                        title = title,
+                        scheduledDate = date,
+                        scheduledTime = time,
+                        estimatedMinutes = t.optInt("estimatedMinutes", 30).coerceIn(10, 180),
+                        domain = GrowthDomain.fromKey(t.optString("domain", GrowthDomain.SELF_MASTERY.name)),
+                        included = true
+                    )
+                }
+            } else emptyList()
+
+            return CoachPlanDraft(
+                goalTitle = obj.optString("goalTitle").trim().ifBlank { "תוכנית פעולה חדשה" },
+                goalDescription = obj.optString("goalDescription").trim(),
+                goalLevel = GoalLevel.fromKey(obj.optString("goalLevel", GoalLevel.GOAL.name)),
+                horizon = GoalHorizon.fromKey(obj.optString("horizon", GoalHorizon.SHORT.name)),
+                domain = GrowthDomain.fromKey(obj.optString("domain", GrowthDomain.SELF_MASTERY.name)),
+                successMetric = obj.optString("successMetric").trim(),
+                deadlineDate = obj.optString("deadlineDate").trim()
+                    .takeIf { DateUtils.isValidDateKey(it) },
+                coachSummary = obj.optString("coachSummary").trim(),
+                clarifyingQuestion = obj.optString("clarifyingQuestion").trim()
+                    .takeIf { it.isNotBlank() && it != "null" },
+                steps = steps,
+                tasks = tasks
+            )
+        }
 
         fun parseCoachTurnJson(rawJson: String): CoachTurnResult {
             val obj = JSONObject(rawJson)

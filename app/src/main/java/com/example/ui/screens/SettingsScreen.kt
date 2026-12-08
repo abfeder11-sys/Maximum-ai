@@ -90,6 +90,8 @@ fun SettingsScreen(
     onAiEnabledChange: (Boolean) -> Unit,
     onTestAiConnection: () -> Unit,
     onResetAiTestState: () -> Unit,
+    onUpdateUpcomingTaskReminders: (Boolean, Int) -> Unit,
+    onUpdatePersonalRemindersEnabled: (Boolean) -> Unit,
     onUpdateCheckInReminder: (Boolean, Int, Int) -> Unit,
     onUpdateSummaryReminder: (Boolean, Int, Int) -> Unit,
     onUpdateWeeklyReminder: (Boolean, Int, Int, Int) -> Unit,
@@ -226,9 +228,63 @@ fun SettingsScreen(
             }
         }
 
-        // 2. Notifications & Quiet Hours
+        // 2. Notifications, Upcoming Task Lead Time & Quiet Hours
         item {
-            SettingsCard(title = "התראות ושעות שקט (WorkManager)") {
+            SettingsCard(title = "התראות, משימות ושעות שקט") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("התראה לפני פעילות בציר הזמן", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "קבל התראה לפני שעת התחלה של משימה (${preferences.taskLeadMinutes} דק׳ לפני)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = preferences.upcomingTaskRemindersEnabled,
+                        onCheckedChange = { en ->
+                            if (en) runWithNotificationPermission {
+                                onUpdateUpcomingTaskReminders(true, preferences.taskLeadMinutes)
+                            } else onUpdateUpcomingTaskReminders(false, preferences.taskLeadMinutes)
+                        }
+                    )
+                }
+                if (preferences.upcomingTaskRemindersEnabled) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(5, 10, 15, 30).forEach { mins ->
+                            FilterChip(
+                                selected = preferences.taskLeadMinutes == mins,
+                                onClick = { onUpdateUpcomingTaskReminders(true, mins) },
+                                label = { Text("$mins דק׳") }
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("תזכורות אישיות מותאמות", style = MaterialTheme.typography.bodyLarge)
+                        Text("מופעלות מהמסך 'אני'", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(
+                        checked = preferences.personalRemindersEnabled,
+                        onCheckedChange = { en ->
+                            if (en) runWithNotificationPermission { onUpdatePersonalRemindersEnabled(true) }
+                            else onUpdatePersonalRemindersEnabled(false)
+                        }
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+
                 ReminderRow(
                     title = "צ׳ק-אין בוקר",
                     timeLabel = fmtTime(preferences.dailyCheckInHour, preferences.dailyCheckInMinute),
@@ -244,7 +300,7 @@ fun SettingsScreen(
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
                 ReminderRow(
-                    title = "רפלקציית ערב",
+                    title = "סקירת סוף יום (ערב)",
                     timeLabel = fmtTime(preferences.dailySummaryHour, preferences.dailySummaryMinute),
                     checked = preferences.dailySummaryReminderEnabled,
                     onToggle = { en ->
@@ -340,7 +396,7 @@ fun SettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("אפשר מאמן AI (Gemini)", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "רק תקציר הקשר מינימלי נשלח בעת בקשה; יומן פרטי לא נשלח אוטומטית.",
+                            "רק נתוני מטרות, משימות, הרגלים וקטגוריות הזיכרון שבחרת נשלחים בעת בקשה.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -468,7 +524,7 @@ fun SettingsScreen(
             SettingsCard(title = "גיבוי, שחזור ומחיקת נתונים") {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(
-                        onClick = { exportLauncher.launch("maximum_backup_v2.json") },
+                        onClick = { exportLauncher.launch("maximum_backup_v3.json") },
                         shape = CircleShape,
                         modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("export_backup_button")
                     ) {
@@ -498,14 +554,14 @@ fun SettingsScreen(
         // 5. About MAXIMUM
         item {
             SettingsCard(title = "אודות MAXIMUM") {
-                Text("MAXIMUM — MASTER YOURSELF.", style = MaterialTheme.typography.titleSmall, color = MaxLime)
+                Text("MAXIMUM V2 — MASTER YOURSELF.", style = MaterialTheme.typography.titleSmall, color = MaxLime)
                 Text("גרסה ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelMedium)
                 Text(
-                    "״לא מודדים רק מה עשית. מודדים גם מי אתה הופך להיות.״",
+                    "״לא מודדים רק מה הספקת היום, אלא מי אתה בוחר להפוך להיות.״",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Text(
-                    "מערכת אישית המשלבת ניהול מטרות, Daily 3, הרגלים, יומן פרטי, טיימר מיקוד ומאמן AI אסטרטגי.",
+                    "מערכת אישית המשלבת ציר זמן יומי, היררכיית מטרות, אתגרים, הרגלים, סקירת סוף יום, יומן פרטי ומאמן AI אסטרטגי.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

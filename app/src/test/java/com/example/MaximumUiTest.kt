@@ -48,6 +48,11 @@ class MaximumUiTest {
         waitForTag("daily_checkin_card", timeoutMillis = 15_000L)
         composeRule.onNodeWithTag("daily_checkin_card").assertIsDisplayed()
 
+        // Verify Timeline and NLP quick bar exist on V2 Home
+        composeRule.onNodeWithTag("home_lazy_column")
+            .performScrollToNode(hasTestTag("vertical_day_timeline"))
+        composeRule.onNodeWithTag("vertical_day_timeline").assertIsDisplayed()
+
         // Navigate across all 5 main tabs
         composeRule.onNodeWithTag("nav_tab_goals").performClick()
         waitForTag("add_goal_button")
@@ -60,6 +65,15 @@ class MaximumUiTest {
         composeRule.onNodeWithTag("nav_tab_performance").performClick()
         waitForTag("open_daily_summary_button")
         composeRule.onNodeWithTag("open_daily_summary_button").assertIsDisplayed()
+
+        // Open End-of-Day Review screen and return cleanly via BackHandler
+        composeRule.onNodeWithTag("progress_open_day_review_button").performClick()
+        waitForTag("day_review_screen")
+        composeRule.onNodeWithTag("day_review_screen").assertIsDisplayed()
+        composeRule.activityRule.scenario.onActivity {
+            it.onBackPressedDispatcher.onBackPressed()
+        }
+        waitForTag("open_daily_summary_button")
 
         composeRule.onNodeWithTag("nav_tab_profile").performClick()
         waitForTag("open_settings_button")

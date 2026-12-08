@@ -1,13 +1,24 @@
 name: Build MAXIMUM APK
 
-# Optional GitHub Actions Secret for Firebase AI Logic & App Check:
+# Optional GitHub Actions Secrets:
 #   GOOGLE_SERVICES_JSON_B64 - Base64-encoded contents of app/google-services.json
 #     Generate locally with: base64 -w 0 app/google-services.json
-#     If omitted, the build still succeeds cleanly (Google Services plugin is skipped),
-#     while local features work and Firebase AI features wait for Firebase configuration.
+#   RELEASE_KEYSTORE_B64     - (Optional, for release APK builds) Base64-encoded .jks keystore
+#   STORE_PASSWORD           - (Optional, for release APK builds) Keystore password
+#   KEY_PASSWORD             - (Optional, for release APK builds) Key password for alias "upload"
 
 on:
   workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'APK build variant'
+        required: true
+        default: 'debug'
+        type: choice
+        options:
+          - debug
+          - release
+          - both
   push:
     branches:
       - main
@@ -19,7 +30,7 @@ on:
 
 jobs:
   build:
-    name: Build & Verify Debug APK
+    name: Build & Verify MAXIMUM APK
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
@@ -65,13 +76,14 @@ jobs:
           fi
 
       - name: Build Debug APK
+        if: github.event_name != 'workflow_dispatch' || inputs.build_type != 'release'
         run: ./gradlew assembleDebug --no-daemon --no-configuration-cache --stacktrace
 
       - name: Run Unit & Robolectric Tests
         run: ./gradlew testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace
 
-      - name: Verify APK Output
-        if: always()
+      - name: Verify Debug APK Output
+        if: always() && (github.event_name != 'workflow_dispatch' || inputs.build_type != 'release')
         run: |
           ls -lh app/build/outputs/apk/debug/*.apk
           GS_VALUES="app/build/generated/res/processDebugGoogleServices/values/values.xml"
@@ -83,10 +95,36 @@ jobs:
           fi
 
       - name: Upload Debug APK Artifact
-        if: always()
+        if: always() && (github.event_name != 'workflow_dispatch' || inputs.build_type != 'release')
         uses: actions/upload-artifact@v4
         with:
           name: MAXIMUM-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+          retention-days: 30
+
+      - name: Build Signed Release APK (manual dispatch)
+        if: github.event_name == 'workflow_dispatch' && (inputs.build_type == 'release' || inputs.build_type == 'both')
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_B64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Release signing secrets (RELEASE_KEYSTORE_B64, STORE_PASSWORD, KEY_PASSWORD) are required to build a signed release APK."
+            exit 1
+          fi
+          KEYSTORE_FILE="${RUNNER_TEMP}/release-upload-key.jks"
+          printf '%s' "$RELEASE_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_FILE"
+          KEYSTORE_PATH="$KEYSTORE_FILE" ./gradlew assembleRelease --no-daemon --no-configuration-cache --stacktrace
+          rm -f "$KEYSTORE_FILE"
+          ls -lh app/build/outputs/apk/release/*.apk
+
+      - name: Upload Release APK Artifact
+        if: success() && github.event_name == 'workflow_dispatch' && (inputs.build_type == 'release' || inputs.build_type == 'both')
+        uses: actions/upload-artifact@v4
+        with:
+          name: MAXIMUM-release-apk
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: warn
           retention-days: 30

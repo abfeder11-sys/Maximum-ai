@@ -4,11 +4,13 @@ import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AppCheckProviderStatus
 import com.example.ai.AppCheckStatusHolder
+import com.example.ai.CoachPlanDraft
 import com.example.ai.MaximumAiService
 import com.example.ai.OfflineCoachFallback
 import com.example.ai.ProposedAction
@@ -23,24 +25,33 @@ import com.example.data.local.DailyCheckInEntity
 import com.example.data.local.DomainNoteEntity
 import com.example.data.local.FocusSessionEntity
 import com.example.data.local.GoalEntity
+import com.example.data.local.GoalProgressLogEntity
 import com.example.data.local.GoalStepEntity
 import com.example.data.local.HabitEntity
 import com.example.data.local.HabitLogEntity
 import com.example.data.local.JournalEntryEntity
 import com.example.data.local.MaximumDatabase
 import com.example.data.local.MemoryItemEntity
+import com.example.data.local.PersonalReminderEntity
 import com.example.data.local.SummaryEntity
 import com.example.data.local.TaskEntity
+import com.example.data.local.TaskStatusHistoryEntity
+import com.example.data.model.ChallengeCategory
+import com.example.data.model.ChallengePreset
 import com.example.data.model.ChallengeStatus
 import com.example.data.model.CoachMode
 import com.example.data.model.DailyThreeSlot
 import com.example.data.model.GoalHorizon
-import com.example.data.model.GoalStatus
+import com.example.data.model.GoalLevel
+import com.example.data.model.GoalProgressMode
 import com.example.data.model.GrowthDomain
 import com.example.data.model.HabitFrequency
 import com.example.data.model.MemoryCategory
 import com.example.data.model.MemorySource
+import com.example.data.model.NaturalLanguageTaskParser
+import com.example.data.model.NaturalTaskDraft
 import com.example.data.model.TaskPriority
+import com.example.data.model.TaskStatus
 import com.example.data.preferences.AppLanguageOption
 import com.example.data.preferences.TextScaleOption
 import com.example.data.preferences.ThemeMode
@@ -50,8 +61,8 @@ import com.example.data.repository.BackupPreview
 import com.example.data.repository.MaximumRepository
 import com.example.reminders.ReminderScheduler
 import com.example.util.DateUtils
-import com.google.firebase.FirebaseApp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
@@ -62,50 +73,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-
-sealed interface CoachUiState {
-    data object Idle : CoachUiState
-    data object Loading : CoachUiState
-    data class Streaming(val partialText: String) : CoachUiState
-    data class Error(val message: String) : CoachUiState
-}
-
-sealed interface BreakdownUiState {
-    data object Idle : BreakdownUiState
-    data object Loading : BreakdownUiState
-    data class Ready(val goal: GoalEntity, val suggestedSteps: List<String>) : BreakdownUiState
-    data class Error(val message: String) : BreakdownUiState
-}
-
-sealed interface DailyThreeSuggestState {
-    data object Idle : DailyThreeSuggestState
-    data object Loading : DailyThreeSuggestState
-    data class Ready(val actions: List<ProposedAction>) : DailyThreeSuggestState
-    data class Error(val message: String) : DailyThreeSuggestState
-}
-
-sealed interface SummaryGenerationState {
-    data object Idle : SummaryGenerationState
-    data object Loading : SummaryGenerationState
-    data class Error(val message: String) : SummaryGenerationState
-}
-
-sealed interface AiTestState {
-    data object Idle : AiTestState
-    data object Testing : AiTestState
-    data class Success(val message: String) : AiTestState
-    data class Error(val message: String) : AiTestState
-}
-
-data class FocusTimerUiState(
-    val durationMinutes: Int = 25,
-    val remainingSeconds: Int = 25 * 60,
-    val isRunning: Boolean = false,
-    val isBreak: Boolean = false,
-    val associatedTaskId: Long? = null,
-    val associatedTaskTitle: String = "",
-    val startedAtEpochMs: Long = 0L
-)
+import kotlinx.coroutines.withContext
+import java.io.File
 
 class MaximumViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -117,6 +86,9 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
 
     val todayKey: String = DateUtils.todayKey()
     val tomorrowKey: String = DateUtils.tomorrowKey()
+
+    private val _selectedDateKey = MutableStateFlow(todayKey)
+    val selectedDateKey: StateFlow<String> = _selectedDateKey.asStateFlow()
 
     val preferences: StateFlow<UserPreferences> = prefsRepo.preferences
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences())
@@ -130,6 +102,9 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
     val tomorrowTasks: StateFlow<List<TaskEntity>> = repository.tasksForDate(tomorrowKey)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val allTaskStatusHistory: StateFlow<List<TaskStatusHistoryEntity>> = repository.allTaskStatusHistory
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     val todayCheckIn: StateFlow<DailyCheckInEntity?> = repository.checkInForDate(todayKey)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -140,6 +115,9 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val allGoalSteps: StateFlow<List<GoalStepEntity>> = repository.allGoalSteps
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val allGoalProgressLogs: StateFlow<List<GoalProgressLogEntity>> = repository.allGoalProgressLogs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val activeHabits: StateFlow<List<HabitEntity>> = repository.activeHabits
@@ -167,6 +145,9 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val allDomainNotes: StateFlow<List<DomainNoteEntity>> = repository.allDomainNotes
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val allPersonalReminders: StateFlow<List<PersonalReminderEntity>> = repository.allPersonalReminders
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val performanceReport: StateFlow<PerformanceReport> = combine(
@@ -215,17 +196,29 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
     private val _breakdownState = MutableStateFlow<BreakdownUiState>(BreakdownUiState.Idle)
     val breakdownState: StateFlow<BreakdownUiState> = _breakdownState.asStateFlow()
 
+    private val _coachPlanState = MutableStateFlow<CoachPlanUiState>(CoachPlanUiState.Idle)
+    val coachPlanState: StateFlow<CoachPlanUiState> = _coachPlanState.asStateFlow()
+
     private val _dailyThreeSuggestState = MutableStateFlow<DailyThreeSuggestState>(DailyThreeSuggestState.Idle)
     val dailyThreeSuggestState: StateFlow<DailyThreeSuggestState> = _dailyThreeSuggestState.asStateFlow()
 
     private val _summaryGenState = MutableStateFlow<SummaryGenerationState>(SummaryGenerationState.Idle)
     val summaryGenState: StateFlow<SummaryGenerationState> = _summaryGenState.asStateFlow()
 
+    private val _progressInsightsState = MutableStateFlow<ProgressInsightsUiState>(ProgressInsightsUiState.Idle)
+    val progressInsightsState: StateFlow<ProgressInsightsUiState> = _progressInsightsState.asStateFlow()
+
     private val _aiTestState = MutableStateFlow<AiTestState>(AiTestState.Idle)
     val aiTestState: StateFlow<AiTestState> = _aiTestState.asStateFlow()
 
     private val _challengeAiError = MutableStateFlow<String?>(null)
     val challengeAiError: StateFlow<String?> = _challengeAiError.asStateFlow()
+
+    private val _naturalTaskPreview = MutableStateFlow<NaturalTaskDraft?>(null)
+    val naturalTaskPreview: StateFlow<NaturalTaskDraft?> = _naturalTaskPreview.asStateFlow()
+
+    private val _naturalTaskParsing = MutableStateFlow(false)
+    val naturalTaskParsing: StateFlow<Boolean> = _naturalTaskParsing.asStateFlow()
 
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
@@ -267,7 +260,6 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
                     )
                     startTickerLoop()
                 } else {
-                    // Finished while app was minimized/closed
                     repository.logFocusSession(
                         taskId = taskId,
                         taskTitle = prefs.activeFocusTaskTitle,
@@ -306,6 +298,20 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
 
     fun consumeFocusNavEvent() {
         _navigateToFocusEvent.value = false
+    }
+
+    fun setSelectedDate(dateKey: String) {
+        if (DateUtils.isValidDateKey(dateKey)) {
+            _selectedDateKey.value = dateKey
+        }
+    }
+
+    fun shiftSelectedDate(daysOffset: Int) {
+        _selectedDateKey.value = DateUtils.offsetDateKey(daysOffset, _selectedDateKey.value)
+    }
+
+    fun resetToToday() {
+        _selectedDateKey.value = todayKey
     }
 
     fun isOnline(): Boolean {
@@ -354,7 +360,7 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
             if (enableReminder) {
-                syncReminders()
+                syncAllReminders()
             }
         }
     }
@@ -365,7 +371,52 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    // --- Tasks & Daily 3 & Minimum Day ---
+    // --- Natural Language Task Creation ---
+    fun parseNaturalLanguageTask(rawText: String, defaultDate: String = _selectedDateKey.value) {
+        val localDraft = NaturalLanguageTaskParser.parse(rawText, defaultDate)
+        _naturalTaskPreview.value = localDraft
+
+        if (preferences.value.aiEnabled && isFirebaseReady() && isOnline()) {
+            viewModelScope.launch {
+                _naturalTaskParsing.value = true
+                try {
+                    val aiDraft = aiService.refineNaturalTaskWithAi(rawText, localDraft)
+                    if (_naturalTaskPreview.value != null) {
+                        _naturalTaskPreview.value = aiDraft
+                    }
+                } catch (_: Exception) {
+                    // Instant local parse remains shown silently when AI unavailable
+                } finally {
+                    _naturalTaskParsing.value = false
+                }
+            }
+        }
+    }
+
+    fun updateNaturalTaskPreview(draft: NaturalTaskDraft) {
+        _naturalTaskPreview.value = draft
+    }
+
+    fun confirmNaturalTaskPreview(draft: NaturalTaskDraft) {
+        if (draft.title.isBlank()) return
+        addTask(
+            title = draft.title,
+            domain = draft.domain,
+            scheduledDate = draft.scheduledDate,
+            scheduledTime = draft.scheduledTime,
+            priority = draft.priority,
+            estimatedMinutes = draft.estimatedMinutes
+        )
+        _naturalTaskPreview.value = null
+        _statusBanner.value = "הפעולה '${draft.title}' נוספה ללו״ז."
+    }
+
+    fun dismissNaturalTaskPreview() {
+        _naturalTaskPreview.value = null
+        _naturalTaskParsing.value = false
+    }
+
+    // --- Tasks, Daily 3 & End-of-Day Review ---
     fun addTask(
         title: String,
         notes: String = "",
@@ -384,7 +435,7 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
     ) {
         if (title.isBlank()) return
         viewModelScope.launch {
-            val id = repository.addTask(
+            repository.addTask(
                 title = title,
                 notes = notes,
                 domain = domain,
@@ -400,28 +451,47 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
                 goalId = goalId,
                 isMinimumDayAction = isMinimumDayAction
             )
-            if (!reminderTime.isNullOrBlank()) {
-                parseHourMinute(reminderTime)?.let { (h, m) ->
-                    ReminderScheduler.scheduleTaskReminder(context, id, title.trim(), h, m)
-                }
-            }
+            syncTaskRemindersOnly()
         }
     }
 
     fun updateTask(task: TaskEntity) {
         viewModelScope.launch {
             repository.updateTask(task)
-            if (!task.reminderTime.isNullOrBlank()) {
-                parseHourMinute(task.reminderTime)?.let { (h, m) ->
-                    ReminderScheduler.scheduleTaskReminder(context, task.id, task.title, h, m)
-                }
-            }
+            syncTaskRemindersOnly()
             _statusBanner.value = "המשימה עודכנה."
         }
     }
 
     fun toggleTaskCompleted(task: TaskEntity) {
-        viewModelScope.launch { repository.toggleTaskCompleted(task) }
+        viewModelScope.launch {
+            repository.toggleTaskCompleted(task)
+            syncTaskRemindersOnly()
+        }
+    }
+
+    fun cancelTask(task: TaskEntity, reason: String = "בוטלה בסקירת יום") {
+        viewModelScope.launch {
+            repository.cancelTask(task, reason)
+            ReminderScheduler.cancelTaskReminder(context, task.id)
+            _statusBanner.value = "המשימה סומנה כבוטלה ונשמרה בהיסטוריה."
+        }
+    }
+
+    fun moveTaskToUndated(task: TaskEntity) {
+        viewModelScope.launch {
+            repository.moveTaskToUndated(task)
+            ReminderScheduler.cancelTaskReminder(context, task.id)
+            _statusBanner.value = "המשימה הועברה לרשימת המשימות ללא תאריך."
+        }
+    }
+
+    fun reopenTask(task: TaskEntity, dateKey: String = todayKey) {
+        viewModelScope.launch {
+            repository.reopenTask(task, dateKey)
+            syncTaskRemindersOnly()
+            _statusBanner.value = "המשימה נפתחה מחדש."
+        }
     }
 
     fun setMostImportantTask(task: TaskEntity) {
@@ -435,7 +505,16 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
     fun postponeTaskToTomorrow(task: TaskEntity) {
         viewModelScope.launch {
             repository.postponeTaskToDate(task, tomorrowKey)
-            _statusBanner.value = "המשימה נדחתה למחר."
+            syncTaskRemindersOnly()
+            _statusBanner.value = "המשימה הועברה למחר."
+        }
+    }
+
+    fun postponeTaskToDate(task: TaskEntity, newDate: String) {
+        viewModelScope.launch {
+            repository.postponeTaskToDate(task, newDate)
+            syncTaskRemindersOnly()
+            _statusBanner.value = "המשימה הועברה לתאריך ${DateUtils.relativeDayBadgeHe(newDate, todayKey)}."
         }
     }
 
@@ -447,24 +526,16 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
                     scheduledTime = newTime?.takeIf { it.isNotBlank() }
                 )
             )
-            _statusBanner.value = "הלו״ז עודכן לתאריך $dateKey."
-        }
-    }
-
-    fun moveTaskOrder(task: TaskEntity, moveUp: Boolean) {
-        viewModelScope.launch {
-            val list = todayTasks.value
-            val idx = list.indexOfFirst { it.id == task.id }
-            if (idx == -1) return@launch
-            val swapIdx = if (moveUp) idx - 1 else idx + 1
-            if (swapIdx in list.indices) {
-                repository.swapTaskOrder(list[idx], list[swapIdx])
-            }
+            syncTaskRemindersOnly()
+            _statusBanner.value = "הלו״ז עודכן."
         }
     }
 
     fun deleteTask(id: Long) {
-        viewModelScope.launch { repository.deleteTask(id) }
+        viewModelScope.launch {
+            repository.deleteTask(id)
+            ReminderScheduler.cancelTaskReminder(context, id)
+        }
     }
 
     fun toggleMinimumDayMode() {
@@ -473,10 +544,9 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
             val next = if (currentlyActive) "" else todayKey
             prefsRepo.updateMinimumDayActiveDate(next)
             if (!currentlyActive) {
-                // Auto-mark top 1-2 unfinished tasks or Daily 3 as Minimum Day actions if none set
                 val current = todayTasks.value
                 if (current.none { it.isMinimumDayAction }) {
-                    current.filter { !it.isCompleted }
+                    current.filter { !it.isCompleted && it.resolvedStatus == TaskStatus.OPEN }
                         .sortedByDescending {
                             (if (it.dailyThreeSlot != DailyThreeSlot.NONE.name) 10 else 0) +
                                 TaskPriority.fromKey(it.priority).weight
@@ -526,15 +596,11 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
                 )
                 _dailyThreeSuggestState.value = DailyThreeSuggestState.Ready(actions)
             } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Daily 3 suggestion timed out", e)
                 _dailyThreeSuggestState.value = DailyThreeSuggestState.Error(MaximumAiService.formatAiError(e, isFirebaseReady()))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Daily 3 suggestion failed", e)
-                _dailyThreeSuggestState.value = DailyThreeSuggestState.Error(
-                    MaximumAiService.formatAiError(e, isFirebaseReady())
-                )
+                _dailyThreeSuggestState.value = DailyThreeSuggestState.Error(MaximumAiService.formatAiError(e, isFirebaseReady()))
             }
         }
     }
@@ -559,7 +625,7 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    // --- Goals, Steps & Challenges ---
+    // --- Goals (3 Levels), Steps, Progress Logs & Breakdown ---
     fun addGoal(
         title: String,
         description: String,
@@ -567,11 +633,29 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
         domain: GrowthDomain,
         deadlineDate: String?,
         priority: TaskPriority = TaskPriority.MEDIUM,
-        notes: String = ""
+        notes: String = "",
+        level: GoalLevel = GoalLevel.GOAL,
+        parentGoalId: Long? = null,
+        successMetric: String = "",
+        progressMode: GoalProgressMode = GoalProgressMode.AUTO
     ) {
         if (title.isBlank()) return
         viewModelScope.launch {
-            repository.addGoal(title, description, horizon, domain, deadlineDate, priority, notes)
+            repository.addGoal(
+                title = title,
+                description = description,
+                horizon = horizon,
+                domain = domain,
+                deadlineDate = deadlineDate,
+                priority = priority,
+                notes = notes,
+                level = level,
+                parentGoalId = parentGoalId,
+                successMetric = successMetric,
+                progressMode = progressMode,
+                startDate = todayKey
+            )
+            _statusBanner.value = if (level == GoalLevel.SUPER_GOAL) "מטרת העל נוספה בהצלחה." else "היעד נוסף בהצלחה."
         }
     }
 
@@ -582,12 +666,22 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun logManualGoalProgress(goal: GoalEntity, percent: Int, note: String) {
+        viewModelScope.launch {
+            repository.logManualGoalProgress(goal, percent, note)
+            _statusBanner.value = "התקדמות המטרה עודכנה ($percent%)."
+        }
+    }
+
     fun toggleGoalCompleted(goal: GoalEntity) {
         viewModelScope.launch { repository.toggleGoalCompleted(goal) }
     }
 
     fun deleteGoal(id: Long) {
-        viewModelScope.launch { repository.deleteGoal(id) }
+        viewModelScope.launch {
+            repository.deleteGoal(id)
+            _statusBanner.value = "המטרה נמחקה (המשימות נשמרו)."
+        }
     }
 
     fun addGoalStep(goalId: Long, title: String) {
@@ -625,12 +719,10 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
                 val suggestions = aiService.suggestGoalBreakdown(goal, existing)
                 _breakdownState.value = BreakdownUiState.Ready(goal, suggestions)
             } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Goal breakdown timed out", e)
                 _breakdownState.value = BreakdownUiState.Error(MaximumAiService.formatAiError(e, isFirebaseReady()))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Goal breakdown failed", e)
                 _breakdownState.value = BreakdownUiState.Error(MaximumAiService.formatAiError(e, isFirebaseReady()))
             }
         }
@@ -659,12 +751,77 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
         _breakdownState.value = BreakdownUiState.Idle
     }
 
-    // Challenges
-    fun addChallenge(title: String, description: String, domain: GrowthDomain, durationDays: Int) {
+    // --- Challenges V2 (Presets, Custom, Schedule Integration, Pause/Resume/Stop) ---
+    fun startPresetChallenge(preset: ChallengePreset, integrateInSchedule: Boolean = true) {
+        viewModelScope.launch {
+            val id = repository.addChallenge(
+                title = preset.title,
+                description = preset.description,
+                domain = preset.category.defaultDomain,
+                durationDays = preset.durationDays,
+                startDate = todayKey,
+                status = ChallengeStatus.ACTIVE,
+                isCoachProposed = false,
+                category = preset.category,
+                goalDescription = preset.goalDescription,
+                presetId = preset.id,
+                dailyTaskTitle = preset.dailyTaskTitle,
+                tasksCsv = preset.tasks.joinToString("|"),
+                integrateInSchedule = integrateInSchedule
+            )
+            if (integrateInSchedule) {
+                val saved = repository.getAllChallengesOnce().firstOrNull { it.id == id }
+                if (saved != null) {
+                    repository.integrateChallengeTaskForDate(saved, todayKey)
+                }
+            }
+            _statusBanner.value = "האתגר '${preset.title}' התחיל!"
+        }
+    }
+
+    fun addChallenge(
+        title: String,
+        description: String,
+        domain: GrowthDomain,
+        durationDays: Int,
+        category: ChallengeCategory = ChallengeCategory.SELF_DISCIPLINE,
+        goalDescription: String = "",
+        dailyTaskTitle: String = "",
+        integrateInSchedule: Boolean = true
+    ) {
         if (title.isBlank()) return
         viewModelScope.launch {
-            repository.addChallenge(title, description, domain, durationDays, todayKey, ChallengeStatus.ACTIVE, false)
+            val id = repository.addChallenge(
+                title = title,
+                description = description,
+                domain = domain,
+                durationDays = durationDays,
+                startDate = todayKey,
+                status = ChallengeStatus.ACTIVE,
+                isCoachProposed = false,
+                category = category,
+                goalDescription = goalDescription,
+                dailyTaskTitle = dailyTaskTitle.ifBlank { title },
+                integrateInSchedule = integrateInSchedule
+            )
+            if (integrateInSchedule) {
+                val saved = repository.getAllChallengesOnce().firstOrNull { it.id == id }
+                if (saved != null) {
+                    repository.integrateChallengeTaskForDate(saved, todayKey)
+                }
+            }
             _statusBanner.value = "האתגר נוסף בהצלחה."
+        }
+    }
+
+    fun integrateChallengeToday(challenge: ChallengeEntity) {
+        viewModelScope.launch {
+            val created = repository.integrateChallengeTaskForDate(challenge, todayKey)
+            _statusBanner.value = if (created) {
+                "פעולת האתגר שובצה למשימות היום."
+            } else {
+                "פעולת האתגר כבר קיימת במשימות היום."
+            }
         }
     }
 
@@ -694,16 +851,15 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
                     durationDays = proposal.durationDays,
                     startDate = todayKey,
                     status = ChallengeStatus.PROPOSED,
-                    isCoachProposed = true
+                    isCoachProposed = true,
+                    dailyTaskTitle = proposal.title
                 )
                 _statusBanner.value = "המאמן הציע אתגר חדש — מחכה לאישורך."
             } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Challenge proposal timed out", e)
                 _challengeAiError.value = MaximumAiService.formatAiError(e, isFirebaseReady())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Challenge proposal failed", e)
                 _challengeAiError.value = MaximumAiService.formatAiError(e, isFirebaseReady())
             }
         }
@@ -715,8 +871,26 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
 
     fun approveChallenge(challenge: ChallengeEntity) {
         viewModelScope.launch {
-            repository.updateChallenge(challenge.copy(status = ChallengeStatus.ACTIVE.name, startDate = todayKey))
+            val active = challenge.copy(status = ChallengeStatus.ACTIVE.name, startDate = todayKey)
+            repository.updateChallenge(active)
+            if (active.integrateInSchedule) {
+                repository.integrateChallengeTaskForDate(active, todayKey)
+            }
             _statusBanner.value = "האתגר אושר והתחיל!"
+        }
+    }
+
+    fun pauseChallenge(challenge: ChallengeEntity) {
+        viewModelScope.launch {
+            repository.updateChallenge(challenge.copy(status = ChallengeStatus.PAUSED.name))
+            _statusBanner.value = "האתגר הושהה."
+        }
+    }
+
+    fun resumeChallenge(challenge: ChallengeEntity) {
+        viewModelScope.launch {
+            repository.updateChallenge(challenge.copy(status = ChallengeStatus.ACTIVE.name))
+            _statusBanner.value = "האתגר חודש."
         }
     }
 
@@ -734,32 +908,52 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.deleteChallenge(id) }
     }
 
-    // --- Habits ---
+    // --- Habits V2 ---
     fun addHabit(
         title: String,
         domain: GrowthDomain,
         cueOrNote: String,
         targetPerWeek: Int,
-        frequencyType: HabitFrequency = HabitFrequency.WEEKLY
+        frequencyType: HabitFrequency = HabitFrequency.WEEKLY,
+        scheduledDaysCsv: String = "1,2,3,4,5,6,7",
+        scheduledTime: String? = null
     ) {
         if (title.isBlank()) return
         viewModelScope.launch {
-            repository.addHabit(title, domain, cueOrNote, targetPerWeek, frequencyType)
+            repository.addHabit(
+                title = title,
+                domain = domain,
+                cueOrNote = cueOrNote,
+                targetPerWeek = targetPerWeek,
+                frequencyType = frequencyType,
+                scheduledDaysCsv = scheduledDaysCsv,
+                scheduledTime = scheduledTime
+            )
+            _statusBanner.value = "ההרגל נוסף בהצלחה."
         }
     }
 
-    fun toggleHabitToday(habitId: Long) {
+    fun updateHabit(habit: HabitEntity) {
         viewModelScope.launch {
-            val doneToday = allHabitLogs.value.any { it.habitId == habitId && it.date == todayKey && it.completed }
-            repository.toggleHabitForDate(habitId, todayKey, doneToday)
+            repository.updateHabit(habit)
+            _statusBanner.value = "ההרגל עודכן."
         }
     }
+
+    fun toggleHabitForDate(habitId: Long, dateKey: String = todayKey) {
+        viewModelScope.launch {
+            val done = allHabitLogs.value.any { it.habitId == habitId && it.date == dateKey && it.completed }
+            repository.toggleHabitForDate(habitId, dateKey, done)
+        }
+    }
+
+    fun toggleHabitToday(habitId: Long) = toggleHabitForDate(habitId, todayKey)
 
     fun deleteHabit(id: Long) {
         viewModelScope.launch { repository.deleteHabit(id) }
     }
 
-    // --- Journal (Private Local by Default) ---
+    // --- Journal ---
     fun addJournalEntry(title: String, content: String, mood: String, tags: String, promptUsed: String) {
         if (content.isBlank()) return
         viewModelScope.launch {
@@ -787,7 +981,7 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    // --- Memory / Profile ---
+    // --- Memory & AI Privacy Controls ---
     fun addMemoryItem(category: MemoryCategory, content: String) {
         if (content.isBlank()) return
         viewModelScope.launch { repository.addMemoryItem(category, content) }
@@ -808,7 +1002,14 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.deleteMemoryItem(id) }
     }
 
-    // --- Focus Timer (Background-safe) ---
+    fun updateAiMemoryAllowedCategories(categories: Set<MemoryCategory>) {
+        viewModelScope.launch {
+            prefsRepo.updateAiMemoryAllowedCategories(categories)
+            _statusBanner.value = "הגדרות פרטיות הזיכרון ל-AI עודכנו."
+        }
+    }
+
+    // --- Focus Timer ---
     fun configureFocusDuration(minutes: Int, isBreak: Boolean, task: TaskEntity?) {
         if (_focusTimerState.value.isRunning) return
         val clamped = minutes.coerceIn(1, 120)
@@ -971,7 +1172,7 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
         _statusBanner.value = if (current.isBreak) "ההפסקה הסתיימה!" else "סשן המיקוד הושלם (${current.durationMinutes} דק׳)!"
     }
 
-    // --- AI Coach Chat ---
+    // --- AI Coach Chat & Interactive Plan Builder ---
     fun setCoachMode(mode: CoachMode) {
         viewModelScope.launch { prefsRepo.updateCoachMode(mode) }
     }
@@ -1037,6 +1238,8 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
 
             _coachUiState.value = CoachUiState.Loading
             try {
+                val allowedCats = MemoryCategory.parseAllowedCsv(preferences.value.aiMemoryAllowedCategoriesCsv)
+                val report = performanceReport.value
                 val result = aiService.sendCoachMessage(
                     mode = currentMode,
                     userMessage = trimmed,
@@ -1048,7 +1251,11 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
                     tomorrowTasks = tomorrowTasks.value,
                     activeGoals = allGoals.value.filter { !it.isCompleted },
                     activeHabits = activeHabits.value,
+                    activeChallenges = allChallenges.value,
                     memoryItems = allMemoryItems.value,
+                    allowedMemoryCategories = allowedCats,
+                    streakDays = report.gamification.currentStreak,
+                    weeklyCompletionRate = report.weeklyComparison.thisWeekCompletionRate,
                     sharedJournalEntry = sharedJournalEntry,
                     onStreamingPartialReply = { partial ->
                         _coachUiState.value = CoachUiState.Streaming(partial)
@@ -1065,17 +1272,11 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
                 )
                 _coachUiState.value = CoachUiState.Idle
             } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Coach message timed out", e)
-                _coachUiState.value = CoachUiState.Error(
-                    MaximumAiService.formatAiError(e, isFirebaseReady())
-                )
+                _coachUiState.value = CoachUiState.Error(MaximumAiService.formatAiError(e, isFirebaseReady()))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Coach message failed", e)
-                _coachUiState.value = CoachUiState.Error(
-                    MaximumAiService.formatAiError(e, isFirebaseReady())
-                )
+                _coachUiState.value = CoachUiState.Error(MaximumAiService.formatAiError(e, isFirebaseReady()))
             }
         }
     }
@@ -1108,12 +1309,95 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
         _coachUiState.value = CoachUiState.Idle
     }
 
+    fun requestCoachPlan(goalRequest: String, clarificationAnswers: String = "") {
+        if (goalRequest.isBlank()) return
+        if (!preferences.value.aiEnabled) {
+            _coachPlanState.value = CoachPlanUiState.Error("תכונות ה-AI כבויות בהגדרות (AI_DISABLED).")
+            return
+        }
+        if (!isFirebaseReady()) {
+            _coachPlanState.value = CoachPlanUiState.Error(
+                AppCheckStatusHolder.lastError ?: MaximumAiService.MISSING_FIREBASE_CONFIG_MESSAGE
+            )
+            return
+        }
+        if (!isOnline()) {
+            _coachPlanState.value = CoachPlanUiState.Error("אין חיבור אינטרנט לבניית תוכנית AI (OFFLINE).")
+            return
+        }
+        viewModelScope.launch {
+            _coachPlanState.value = CoachPlanUiState.Loading
+            try {
+                val draft = aiService.generateEditablePlan(
+                    goalRequest = goalRequest,
+                    clarificationAnswers = clarificationAnswers,
+                    existingGoals = allGoals.value.filter { !it.isCompleted },
+                    todayTasks = todayTasks.value,
+                    activeHabits = activeHabits.value
+                )
+                _coachPlanState.value = CoachPlanUiState.Ready(draft)
+            } catch (e: TimeoutCancellationException) {
+                _coachPlanState.value = CoachPlanUiState.Error(MaximumAiService.formatAiError(e, isFirebaseReady()))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _coachPlanState.value = CoachPlanUiState.Error(MaximumAiService.formatAiError(e, isFirebaseReady()))
+            }
+        }
+    }
+
+    fun updateCoachPlanDraft(draft: CoachPlanDraft) {
+        _coachPlanState.value = CoachPlanUiState.Ready(draft)
+    }
+
+    fun confirmAndSaveCoachPlan(draft: CoachPlanDraft) {
+        viewModelScope.launch {
+            val goalId = repository.addGoal(
+                title = draft.goalTitle,
+                description = draft.goalDescription,
+                horizon = draft.horizon,
+                domain = draft.domain,
+                deadlineDate = draft.deadlineDate,
+                priority = TaskPriority.HIGH,
+                notes = draft.coachSummary,
+                level = draft.goalLevel,
+                successMetric = draft.successMetric,
+                progressMode = GoalProgressMode.AUTO,
+                startDate = todayKey
+            )
+            draft.steps.filter { it.isNotBlank() }.forEach { step ->
+                repository.addGoalStep(goalId, step)
+            }
+            val includedTasks = draft.tasks.filter { it.included && it.title.isNotBlank() }
+            includedTasks.forEach { t ->
+                repository.addTask(
+                    title = t.title,
+                    notes = "חלק מתוכנית: ${draft.goalTitle}",
+                    domain = t.domain,
+                    scheduledDate = t.scheduledDate,
+                    scheduledTime = t.scheduledTime,
+                    priority = TaskPriority.MEDIUM,
+                    estimatedMinutes = t.estimatedMinutes,
+                    goalId = goalId
+                )
+            }
+            syncTaskRemindersOnly()
+            _coachPlanState.value = CoachPlanUiState.Idle
+            _statusBanner.value = "התוכנית '${draft.goalTitle}' נשמרה עם ${draft.steps.size} צעדים ו-${includedTasks.size} משימות!"
+        }
+    }
+
+    fun dismissCoachPlan() {
+        _coachPlanState.value = CoachPlanUiState.Idle
+    }
+
     fun approveProposedActions(message: ChatMessageEntity, selectedActions: List<ProposedAction>) {
         viewModelScope.launch {
             selectedActions.forEach { action ->
                 applySingleAction(action)
             }
             repository.updateChatMessage(message.copy(actionsResolved = true))
+            syncTaskRemindersOnly()
             if (selectedActions.isNotEmpty()) {
                 _statusBanner.value = "יושמו ${selectedActions.size} שינויים בתוכנית שלך."
             }
@@ -1194,6 +1478,7 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
                 }
                 if (existing != null) {
                     repository.deleteTask(existing.id)
+                    ReminderScheduler.cancelTaskReminder(context, existing.id)
                 }
             }
             ProposedActionType.ADD_HABIT -> {
@@ -1214,15 +1499,18 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
             ProposedActionType.START_CHALLENGE -> {
-                repository.addChallenge(
+                val chId = repository.addChallenge(
                     title = action.title,
                     description = action.description,
                     domain = domain,
                     durationDays = action.durationDays,
                     startDate = todayKey,
                     status = ChallengeStatus.ACTIVE,
-                    isCoachProposed = true
+                    isCoachProposed = true,
+                    dailyTaskTitle = action.title
                 )
+                val ch = repository.getAllChallengesOnce().firstOrNull { it.id == chId }
+                if (ch != null) repository.integrateChallengeTaskForDate(ch, todayKey)
             }
             ProposedActionType.START_FOCUS -> {
                 configureFocusDuration(action.durationMinutes, isBreak = false, task = null)
@@ -1246,10 +1534,50 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.clearChatHistory() }
     }
 
+    // --- Progress AI Insights ---
+    fun requestAiProgressInsights() {
+        if (!preferences.value.aiEnabled) {
+            _progressInsightsState.value = ProgressInsightsUiState.Error("תכונות ה-AI כבויות בהגדרות (AI_DISABLED).")
+            return
+        }
+        if (!isFirebaseReady()) {
+            _progressInsightsState.value = ProgressInsightsUiState.Error(
+                AppCheckStatusHolder.lastError ?: MaximumAiService.MISSING_FIREBASE_CONFIG_MESSAGE
+            )
+            return
+        }
+        if (!isOnline()) {
+            _progressInsightsState.value = ProgressInsightsUiState.Error("אין חיבור אינטרנט כרגע (OFFLINE).")
+            return
+        }
+        val report = performanceReport.value
+        if (!report.hasSufficientData) {
+            _progressInsightsState.value = ProgressInsightsUiState.Error("צבור עוד כמה ימים של משימות או הרגלים כדי להפיק תובנות מבוססות נתונים.")
+            return
+        }
+        viewModelScope.launch {
+            _progressInsightsState.value = ProgressInsightsUiState.Loading
+            try {
+                val insights = aiService.generateProgressInsights(report)
+                _progressInsightsState.value = ProgressInsightsUiState.Ready(insights)
+            } catch (e: TimeoutCancellationException) {
+                _progressInsightsState.value = ProgressInsightsUiState.Error(MaximumAiService.formatAiError(e, isFirebaseReady()))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _progressInsightsState.value = ProgressInsightsUiState.Error(MaximumAiService.formatAiError(e, isFirebaseReady()))
+            }
+        }
+    }
+
+    fun dismissProgressInsightsError() {
+        _progressInsightsState.value = ProgressInsightsUiState.Idle
+    }
+
     // --- Daily & Weekly Summaries / Reviews ---
     fun generateSummary(isWeekly: Boolean, useAi: Boolean) {
         viewModelScope.launch {
-            val tasks = repository.getAllTasksOnce()
+            val tasks = repository.getAllTasksOnce().filter { it.resolvedStatus != TaskStatus.CANCELLED }
             val logs = repository.getAllHabitLogsOnce()
             val habits = repository.getAllHabitsOnce()
             val checkIns = repository.getAllCheckInsOnce()
@@ -1346,14 +1674,12 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
                         if (aiRes.nextWeekPriorities.isNotBlank()) prioritiesText = aiRes.nextWeekPriorities
                         _summaryGenState.value = SummaryGenerationState.Idle
                     } catch (e: TimeoutCancellationException) {
-                        Log.e(TAG, "AI summary timed out", e)
                         _summaryGenState.value = SummaryGenerationState.Error(
                             "${MaximumAiService.formatAiError(e, isFirebaseReady())} — נשמר סיכום מקומי."
                         )
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        Log.e(TAG, "AI summary failed", e)
                         _summaryGenState.value = SummaryGenerationState.Error(
                             "${MaximumAiService.formatAiError(e, isFirebaseReady())} — נשמר סיכום מקומי."
                         )
@@ -1390,13 +1716,55 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.deleteSummary(id) }
     }
 
-    fun resetSummaryGenError() {
-        _summaryGenState.value = SummaryGenerationState.Idle
+    // --- Profile Photo (Photo Picker safe copy), Preferences & Personal Reminders ---
+    fun saveProfilePhotoFromUri(uri: Uri) {
+        viewModelScope.launch {
+            val savedPath = withContext(Dispatchers.IO) {
+                runCatching {
+                    val destFile = File(context.filesDir, "profile_avatar_${System.currentTimeMillis()}.jpg")
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        destFile.outputStream().use { output ->
+                            input.copyTo(output)
+                        }
+                    } ?: return@runCatching null
+                    // Remove old avatar files
+                    context.filesDir.listFiles()?.forEach { f ->
+                        if (f.name.startsWith("profile_avatar_") && f.absolutePath != destFile.absolutePath) {
+                            f.delete()
+                        }
+                    }
+                    destFile.absolutePath
+                }.getOrNull()
+            }
+            if (savedPath != null) {
+                prefsRepo.updateProfilePhotoPath(savedPath)
+                _statusBanner.value = "תמונת הפרופיל עודכנה."
+            } else {
+                _statusBanner.value = "לא ניתן היה לשמור את התמונה שנבחרה."
+            }
+        }
     }
 
-    // --- Preferences & Reminders ---
+    fun clearProfilePhoto() {
+        viewModelScope.launch {
+            val current = preferences.value.profilePhotoPath
+            if (current.isNotBlank()) {
+                withContext(Dispatchers.IO) { runCatching { File(current).delete() } }
+            }
+            prefsRepo.updateProfilePhotoPath("")
+            _statusBanner.value = "תמונת הפרופיל הוסרה."
+        }
+    }
+
     fun updateUserName(name: String) {
         viewModelScope.launch { prefsRepo.updateUserName(name) }
+    }
+
+    fun updateProfileBio(bio: String) {
+        viewModelScope.launch {
+            prefsRepo.updateProfileBio(bio)
+            _statusBanner.value = "תיאור הפרופיל נשמר."
+        }
     }
 
     fun updateCompactContextSummary(summary: String) {
@@ -1429,35 +1797,77 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
     fun updateDailyCheckInReminder(enabled: Boolean, hour: Int, minute: Int) {
         viewModelScope.launch {
             prefsRepo.updateDailyCheckInReminder(enabled, hour, minute)
-            syncReminders()
+            syncAllReminders()
         }
     }
 
     fun updateDailySummaryReminder(enabled: Boolean, hour: Int, minute: Int) {
         viewModelScope.launch {
             prefsRepo.updateDailySummaryReminder(enabled, hour, minute)
-            syncReminders()
+            syncAllReminders()
         }
     }
 
     fun updateWeeklySummaryReminder(enabled: Boolean, dayOfWeek: Int, hour: Int, minute: Int) {
         viewModelScope.launch {
             prefsRepo.updateWeeklySummaryReminder(enabled, dayOfWeek, hour, minute)
-            syncReminders()
+            syncAllReminders()
         }
     }
 
     fun updateHabitReminder(enabled: Boolean, hour: Int, minute: Int) {
         viewModelScope.launch {
             prefsRepo.updateHabitReminder(enabled, hour, minute)
-            syncReminders()
+            syncAllReminders()
         }
     }
 
     fun updateChallengeReminder(enabled: Boolean, hour: Int, minute: Int) {
         viewModelScope.launch {
             prefsRepo.updateChallengeReminder(enabled, hour, minute)
-            syncReminders()
+            syncAllReminders()
+        }
+    }
+
+    fun updateUpcomingTaskReminders(enabled: Boolean, leadMinutes: Int) {
+        viewModelScope.launch {
+            prefsRepo.updateUpcomingTaskReminders(enabled, leadMinutes)
+            syncTaskRemindersOnly()
+            _statusBanner.value = "התראות משימות ופעילויות עודכנו."
+        }
+    }
+
+    fun updatePersonalRemindersEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.updatePersonalRemindersEnabled(enabled)
+            val p = prefsRepo.getSnapshot()
+            val reminders = repository.getAllPersonalRemindersOnce()
+            ReminderScheduler.syncPersonalReminders(context, reminders, p)
+        }
+    }
+
+    fun addPersonalReminder(title: String, note: String, hour: Int, minute: Int, daysCsv: String = "1,2,3,4,5,6,7") {
+        if (title.isBlank()) return
+        viewModelScope.launch {
+            repository.addPersonalReminder(title, note, hour, minute, daysCsv)
+            val p = prefsRepo.getSnapshot()
+            ReminderScheduler.syncPersonalReminders(context, repository.getAllPersonalRemindersOnce(), p)
+            _statusBanner.value = "תזכורת אישית נוספה."
+        }
+    }
+
+    fun togglePersonalReminder(reminder: PersonalReminderEntity) {
+        viewModelScope.launch {
+            repository.updatePersonalReminder(reminder.copy(isEnabled = !reminder.isEnabled))
+            val p = prefsRepo.getSnapshot()
+            ReminderScheduler.syncPersonalReminders(context, repository.getAllPersonalRemindersOnce(), p)
+        }
+    }
+
+    fun deletePersonalReminder(id: Long) {
+        viewModelScope.launch {
+            repository.deletePersonalReminder(id)
+            ReminderScheduler.cancelPersonalReminder(context, id)
         }
     }
 
@@ -1474,9 +1884,16 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private suspend fun syncReminders() {
+    private suspend fun syncAllReminders() {
         val p = prefsRepo.getSnapshot()
         ReminderScheduler.scheduleAllFromPreferences(context, p)
+        ReminderScheduler.syncTaskUpcomingReminders(context, repository.getAllTasksOnce(), p)
+        ReminderScheduler.syncPersonalReminders(context, repository.getAllPersonalRemindersOnce(), p)
+    }
+
+    private suspend fun syncTaskRemindersOnly() {
+        val p = prefsRepo.getSnapshot()
+        ReminderScheduler.syncTaskUpcomingReminders(context, repository.getAllTasksOnce(), p)
     }
 
     // --- AI Connection Test ---
@@ -1501,12 +1918,10 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
                 val res = aiService.testAiConnection()
                 _aiTestState.value = AiTestState.Success("חיבור Gemini + App Check תקין: $res")
             } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "AI connection test timed out", e)
                 _aiTestState.value = AiTestState.Error(MaximumAiService.formatAiError(e, isFirebaseReady()))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "AI connection test failed", e)
                 _aiTestState.value = AiTestState.Error(MaximumAiService.formatAiError(e, isFirebaseReady()))
             }
         }
@@ -1538,6 +1953,7 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
                 if (!restoredSummary.isNullOrBlank()) {
                     prefsRepo.updateCompactContextSummary(restoredSummary)
                 }
+                syncAllReminders()
                 _statusBanner.value = "הגיבוי שוחזר בהצלחה."
             } catch (e: Exception) {
                 Log.e(TAG, "Backup import failed", e)
@@ -1553,15 +1969,6 @@ class MaximumViewModel(application: Application) : AndroidViewModel(application)
             prefsRepo.setOnboardingCompleted(true)
             _statusBanner.value = "כל הנתונים המקומיים נמחקו."
         }
-    }
-
-    private fun parseHourMinute(hhmm: String): Pair<Int, Int>? {
-        val parts = hhmm.trim().split(":")
-        if (parts.size != 2) return null
-        val h = parts[0].toIntOrNull() ?: return null
-        val m = parts[1].toIntOrNull() ?: return null
-        if (h !in 0..23 || m !in 0..59) return null
-        return h to m
     }
 
     companion object {

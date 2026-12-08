@@ -5,6 +5,8 @@ import com.example.data.local.GoalEntity
 import com.example.data.local.TaskEntity
 import com.example.data.model.CoachMode
 import com.example.data.model.DailyThreeSlot
+import com.example.data.model.GoalHorizon
+import com.example.data.model.GoalLevel
 import com.example.data.model.GrowthDomain
 import org.json.JSONArray
 import org.json.JSONObject
@@ -57,6 +59,37 @@ data class SummaryAiResult(
     val obstaclesSummary: String = "",
     val repeatingPatterns: String = "",
     val nextWeekPriorities: String = ""
+)
+
+data class CoachPlanTaskDraft(
+    val id: String,
+    val title: String,
+    val scheduledDate: String,
+    val scheduledTime: String? = null,
+    val estimatedMinutes: Int = 30,
+    val domain: GrowthDomain = GrowthDomain.SELF_MASTERY,
+    val included: Boolean = true
+)
+
+data class CoachPlanDraft(
+    val goalTitle: String,
+    val goalDescription: String,
+    val goalLevel: GoalLevel = GoalLevel.GOAL,
+    val horizon: GoalHorizon = GoalHorizon.SHORT,
+    val domain: GrowthDomain = GrowthDomain.SELF_MASTERY,
+    val successMetric: String = "",
+    val deadlineDate: String? = null,
+    val coachSummary: String = "",
+    val clarifyingQuestion: String? = null,
+    val steps: List<String> = emptyList(),
+    val tasks: List<CoachPlanTaskDraft> = emptyList()
+)
+
+data class AiProgressInsightResult(
+    val summary: String,
+    val strengths: List<String>,
+    val bottleneck: String,
+    val recommendation: String
 )
 
 object ProposedActionJson {

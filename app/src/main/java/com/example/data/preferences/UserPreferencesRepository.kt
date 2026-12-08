@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.CoachMode
 import com.example.data.model.GrowthDomain
+import com.example.data.model.MemoryCategory
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -36,6 +37,8 @@ enum class AppLanguageOption(val titleHe: String) {
 
 data class UserPreferences(
     val userName: String = "",
+    val profileBio: String = "",
+    val profilePhotoPath: String = "",
     val onboardingCompleted: Boolean = false,
     val primaryFocusDomain: String = GrowthDomain.SELF_MASTERY.name,
     val compactContextSummary: String = "",
@@ -44,6 +47,7 @@ data class UserPreferences(
     val languageOption: AppLanguageOption = AppLanguageOption.HEBREW,
     val reduceAnimations: Boolean = false,
     val aiEnabled: Boolean = true,
+    val aiMemoryAllowedCategoriesCsv: String = MemoryCategory.entries.joinToString(",") { it.name },
     val coachMode: String = CoachMode.MORNING.name,
     val dailyCheckInReminderEnabled: Boolean = false,
     val dailyCheckInHour: Int = 8,
@@ -61,12 +65,15 @@ data class UserPreferences(
     val challengeRemindersEnabled: Boolean = false,
     val challengeReminderHour: Int = 18,
     val challengeReminderMinute: Int = 0,
+    val upcomingTaskRemindersEnabled: Boolean = true,
+    val taskLeadMinutes: Int = 15,
+    val personalRemindersEnabled: Boolean = true,
     val quietHoursEnabled: Boolean = true,
     val quietStartHour: Int = 22,
     val quietStartMinute: Int = 30,
     val quietEndHour: Int = 7,
     val quietEndMinute: Int = 0,
-    val maxDailyNotifications: Int = 4,
+    val maxDailyNotifications: Int = 6,
     val minimumDayActiveDate: String = "",
     // Background-resilient Focus Timer state
     val activeFocusEndEpochMs: Long = 0L,
@@ -82,6 +89,8 @@ class UserPreferencesRepository(private val context: Context) {
 
     private object Keys {
         val USER_NAME = stringPreferencesKey("user_name")
+        val PROFILE_BIO = stringPreferencesKey("profile_bio")
+        val PROFILE_PHOTO_PATH = stringPreferencesKey("profile_photo_path")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val PRIMARY_FOCUS_DOMAIN = stringPreferencesKey("primary_focus_domain")
         val COMPACT_CONTEXT_SUMMARY = stringPreferencesKey("compact_context_summary")
@@ -90,6 +99,7 @@ class UserPreferencesRepository(private val context: Context) {
         val LANGUAGE_OPTION = stringPreferencesKey("language_option")
         val REDUCE_ANIMATIONS = booleanPreferencesKey("reduce_animations")
         val AI_ENABLED = booleanPreferencesKey("ai_enabled")
+        val AI_MEMORY_ALLOWED_CSV = stringPreferencesKey("ai_memory_allowed_csv")
         val COACH_MODE = stringPreferencesKey("coach_mode")
 
         val CHECKIN_REMINDER_ENABLED = booleanPreferencesKey("checkin_reminder_enabled")
@@ -113,6 +123,10 @@ class UserPreferencesRepository(private val context: Context) {
         val CHALLENGE_REMINDER_HOUR = intPreferencesKey("challenge_reminder_hour")
         val CHALLENGE_REMINDER_MINUTE = intPreferencesKey("challenge_reminder_minute")
 
+        val UPCOMING_TASK_REMINDERS_ENABLED = booleanPreferencesKey("upcoming_task_reminders_enabled")
+        val TASK_LEAD_MINUTES = intPreferencesKey("task_lead_minutes")
+        val PERSONAL_REMINDERS_ENABLED = booleanPreferencesKey("personal_reminders_enabled")
+
         val QUIET_HOURS_ENABLED = booleanPreferencesKey("quiet_hours_enabled")
         val QUIET_START_HOUR = intPreferencesKey("quiet_start_hour")
         val QUIET_START_MINUTE = intPreferencesKey("quiet_start_minute")
@@ -134,6 +148,8 @@ class UserPreferencesRepository(private val context: Context) {
     val preferences: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
         UserPreferences(
             userName = prefs[Keys.USER_NAME].orEmpty(),
+            profileBio = prefs[Keys.PROFILE_BIO].orEmpty(),
+            profilePhotoPath = prefs[Keys.PROFILE_PHOTO_PATH].orEmpty(),
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             primaryFocusDomain = prefs[Keys.PRIMARY_FOCUS_DOMAIN] ?: GrowthDomain.SELF_MASTERY.name,
             compactContextSummary = prefs[Keys.COMPACT_CONTEXT_SUMMARY].orEmpty(),
@@ -145,6 +161,8 @@ class UserPreferencesRepository(private val context: Context) {
                 ?: AppLanguageOption.HEBREW,
             reduceAnimations = prefs[Keys.REDUCE_ANIMATIONS] ?: false,
             aiEnabled = prefs[Keys.AI_ENABLED] ?: true,
+            aiMemoryAllowedCategoriesCsv = prefs[Keys.AI_MEMORY_ALLOWED_CSV]
+                ?: MemoryCategory.entries.joinToString(",") { it.name },
             coachMode = prefs[Keys.COACH_MODE] ?: CoachMode.MORNING.name,
             dailyCheckInReminderEnabled = prefs[Keys.CHECKIN_REMINDER_ENABLED] ?: false,
             dailyCheckInHour = prefs[Keys.CHECKIN_HOUR] ?: 8,
@@ -162,12 +180,15 @@ class UserPreferencesRepository(private val context: Context) {
             challengeRemindersEnabled = prefs[Keys.CHALLENGE_REMINDERS_ENABLED] ?: false,
             challengeReminderHour = prefs[Keys.CHALLENGE_REMINDER_HOUR] ?: 18,
             challengeReminderMinute = prefs[Keys.CHALLENGE_REMINDER_MINUTE] ?: 0,
+            upcomingTaskRemindersEnabled = prefs[Keys.UPCOMING_TASK_REMINDERS_ENABLED] ?: true,
+            taskLeadMinutes = prefs[Keys.TASK_LEAD_MINUTES] ?: 15,
+            personalRemindersEnabled = prefs[Keys.PERSONAL_REMINDERS_ENABLED] ?: true,
             quietHoursEnabled = prefs[Keys.QUIET_HOURS_ENABLED] ?: true,
             quietStartHour = prefs[Keys.QUIET_START_HOUR] ?: 22,
             quietStartMinute = prefs[Keys.QUIET_START_MINUTE] ?: 30,
             quietEndHour = prefs[Keys.QUIET_END_HOUR] ?: 7,
             quietEndMinute = prefs[Keys.QUIET_END_MINUTE] ?: 0,
-            maxDailyNotifications = prefs[Keys.MAX_DAILY_NOTIFICATIONS] ?: 4,
+            maxDailyNotifications = prefs[Keys.MAX_DAILY_NOTIFICATIONS] ?: 6,
             minimumDayActiveDate = prefs[Keys.MINIMUM_DAY_ACTIVE_DATE].orEmpty(),
             activeFocusEndEpochMs = prefs[Keys.FOCUS_END_EPOCH_MS] ?: 0L,
             activeFocusDurationMin = prefs[Keys.FOCUS_DURATION_MIN] ?: 25,
@@ -183,6 +204,14 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun updateUserName(name: String) {
         context.dataStore.edit { it[Keys.USER_NAME] = name.trim() }
+    }
+
+    suspend fun updateProfileBio(bio: String) {
+        context.dataStore.edit { it[Keys.PROFILE_BIO] = bio.trim() }
+    }
+
+    suspend fun updateProfilePhotoPath(path: String) {
+        context.dataStore.edit { it[Keys.PROFILE_PHOTO_PATH] = path }
     }
 
     suspend fun completeOnboarding(
@@ -230,6 +259,12 @@ class UserPreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.AI_ENABLED] = enabled }
     }
 
+    suspend fun updateAiMemoryAllowedCategories(categories: Set<MemoryCategory>) {
+        context.dataStore.edit {
+            it[Keys.AI_MEMORY_ALLOWED_CSV] = categories.joinToString(",") { cat -> cat.name }
+        }
+    }
+
     suspend fun updateCoachMode(mode: CoachMode) {
         context.dataStore.edit { it[Keys.COACH_MODE] = mode.name }
     }
@@ -275,6 +310,17 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun updateUpcomingTaskReminders(enabled: Boolean, leadMinutes: Int) {
+        context.dataStore.edit {
+            it[Keys.UPCOMING_TASK_REMINDERS_ENABLED] = enabled
+            it[Keys.TASK_LEAD_MINUTES] = leadMinutes.coerceIn(5, 60)
+        }
+    }
+
+    suspend fun updatePersonalRemindersEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.PERSONAL_REMINDERS_ENABLED] = enabled }
+    }
+
     suspend fun updateQuietHours(
         enabled: Boolean,
         startHour: Int,
@@ -289,7 +335,7 @@ class UserPreferencesRepository(private val context: Context) {
             it[Keys.QUIET_START_MINUTE] = startMinute
             it[Keys.QUIET_END_HOUR] = endHour
             it[Keys.QUIET_END_MINUTE] = endMinute
-            it[Keys.MAX_DAILY_NOTIFICATIONS] = maxDailyNotifications.coerceIn(1, 10)
+            it[Keys.MAX_DAILY_NOTIFICATIONS] = maxDailyNotifications.coerceIn(1, 12)
         }
     }
 

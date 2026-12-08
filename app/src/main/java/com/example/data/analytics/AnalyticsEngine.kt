@@ -11,8 +11,10 @@ import com.example.data.local.JournalEntryEntity
 import com.example.data.local.TaskEntity
 import com.example.data.model.ChallengeStatus
 import com.example.data.model.DailyThreeSlot
+import com.example.data.model.GoalProgressMode
 import com.example.data.model.GrowthDomain
 import com.example.data.model.TaskPriority
+import com.example.data.model.TaskStatus
 import com.example.util.DateUtils
 import kotlin.math.roundToInt
 
@@ -58,11 +60,27 @@ data class GamificationSnapshot(
     val levelTitleHe: String,
     val currentStreak: Int,
     val bestStreak: Int,
+    val streakDefinitionHe: String,
     val totalFocusMinutes: Int,
     val completedTasksTotal: Int,
     val completedMilestonesTotal: Int,
     val journalEntriesTotal: Int,
     val achievements: List<AchievementItem>
+)
+
+data class WeeklyComparisonMetrics(
+    val thisWeekCompletedTasks: Int,
+    val thisWeekTotalTasks: Int,
+    val thisWeekCompletionRate: Int,
+    val prevWeekCompletedTasks: Int,
+    val prevWeekTotalTasks: Int,
+    val prevWeekCompletionRate: Int,
+    val weekOverWeekDeltaPercent: Int,
+    val thisWeekHabitChecks: Int,
+    val thisWeekActivityMinutes: Int,
+    val bestDayLabel: String?,
+    val weakestDayLabel: String?,
+    val hasComparisonData: Boolean
 )
 
 data class PerformanceReport(
@@ -72,11 +90,31 @@ data class PerformanceReport(
     val formulaExplanationHe: String,
     val weeklySeries: List<Pair<String, Int>>,
     val monthlySeries: List<Pair<String, Int>>,
+    val weeklyComparison: WeeklyComparisonMetrics,
     val domainAnalytics: Map<GrowthDomain, DomainAnalytics>,
     val positiveChangesHe: List<String>,
     val attentionAreasHe: List<String>,
     val gamification: GamificationSnapshot
 )
+
+object DailyQuoteProvider {
+    private val quotes = listOf(
+        "עקביות רגועה של 15 דקות ביום מנצחת התלהבות של יום אחד.",
+        "בהירות נוצרת מתוך פעולה קטנה — לא מלחכות למוטיבציה מושלמת.",
+        "לא מודדים רק מה הספקת היום, אלא מי אתה בוחר להפוך להיות.",
+        "יום קשה לא מבטל מגמה; חזרה קטנה למחרת היא הכוח האמיתי.",
+        "משימה אחת שנסגרת בשלמותה שווה יותר מעשר משימות שנפתחו במקביל.",
+        "המשמעת שומר על הכיוון גם כשהאנרגיה נמוכה.",
+        "פוקוס הוא היכולת להגיד לא לדבר טוב כדי להשלים את הדבר החשוב.",
+        "השגרה שלך היא ההצבעה היומית שלך על העתיד שלך."
+    )
+
+    fun quoteForDate(dateKey: String = DateUtils.todayKey()): String {
+        val hash = dateKey.fold(0) { acc, c -> acc * 31 + c.code }
+        val idx = ((hash % quotes.size) + quotes.size) % quotes.size
+        return quotes[idx]
+    }
+}
 
 object AnalyticsEngine {
 
@@ -92,14 +130,17 @@ object AnalyticsEngine {
         challenges: List<ChallengeEntity>,
         todayKey: String = DateUtils.todayKey()
     ): PerformanceReport {
-        val last7 = DateUtils.lastNDaysKeys(7)
-        val last14 = DateUtils.lastNDaysKeys(14)
-        val last30 = DateUtils.lastNDaysKeys(30)
+        val last7 = DateUtils.lastNDaysKeys(7, todayKey)
+        val prev7 = DateUtils.lastNDaysKeys(7, DateUtils.offsetDateKey(-7, todayKey))
+        val last14 = DateUtils.lastNDaysKeys(14, todayKey)
+        val last30 = DateUtils.lastNDaysKeys(30, todayKey)
         val last7Set = last7.toSet()
+        val prev7Set = prev7.toSet()
         val last14Set = last14.toSet()
         val last30Set = last30.toSet()
 
-        val activeDates = buildActiveDateSet(tasks, habitLogs, checkIns, focusSessions, journalEntries)
+        val activeTasks = tasks.filter { it.resolvedStatus != TaskStatus.CANCELLED }
+        val activeDates = buildActiveDateSet(activeTasks, habitLogs, checkIns, focusSessions, journalEntries)
         val currentStreak = calculateCurrentStreak(activeDates, last30)
         val bestStreak = calculateBestStreak(activeDates)
 
@@ -110,8 +151,8 @@ object AnalyticsEngine {
             ((activeLast14.toFloat() / 14f) * 100f).roundToInt().coerceIn(0, 100)
         } else 0
 
-        // 2. EXECUTION: completed tasks / scheduled tasks in last 14 days
-        val recentTasks = tasks.filter { it.scheduledDate in last14Set }
+        // 2. EXECUTION: completed tasks / scheduled non-cancelled tasks in last 14 days
+        val recentTasks = activeTasks.filter { it.scheduledDate.isNotBlank() && it.scheduledDate in last14Set }
         val hasExecutionData = recentTasks.isNotEmpty()
         val completedRecentTasks = recentTasks.count { it.isCompleted }
         val executionScore = if (hasExecutionData) {
@@ -119,7 +160,7 @@ object AnalyticsEngine {
         } else 0
 
         // 3. SELF_TRUST: Daily 3 + MIT + High-priority completion
-        val commitments = tasks.filter {
+        val commitments = activeTasks.filter {
             it.scheduledDate in last30Set &&
                 (it.dailyThreeSlot != DailyThreeSlot.NONE.name || it.isMostImportant || it.priority == TaskPriority.HIGH.name)
         }
@@ -141,7 +182,7 @@ object AnalyticsEngine {
         } else 0
 
         // 5. BALANCE: active domains in last 14 days out of 6
-        val domainStats = buildDomainAnalytics(tasks, goals, goalSteps, habits, habitLogs, last14Set)
+        val domainStats = buildDomainAnalytics(activeTasks, goals, goalSteps, habits, habitLogs, last14Set)
         val activeDomainsCount = domainStats.values.count { it.completedCount > 0 || it.activeGoalsCount > 0 }
         val hasBalanceData = activeDomainsCount > 0
         val balanceScore = if (hasBalanceData) {
@@ -149,7 +190,7 @@ object AnalyticsEngine {
         } else 0
 
         // 6. RECOVERY: returning within 1-2 days after gaps + minimum day completions
-        val minDayCompleted = tasks.count { it.isMinimumDayAction && it.isCompleted }
+        val minDayCompleted = activeTasks.count { it.isMinimumDayAction && it.isCompleted }
         val recoveryMetrics = computeRecoveryScore(activeDates, last30, minDayCompleted)
 
         val dimensions = listOf(
@@ -192,13 +233,13 @@ object AnalyticsEngine {
         )
 
         val activeDimensions = dimensions.filter { it.hasData }
-        val hasSufficientData = activeDimensions.size >= 2 && (tasks.size + habitLogs.size + focusSessions.size) >= 2
+        val hasSufficientData = activeDimensions.size >= 2 && (activeTasks.size + habitLogs.size + focusSessions.size) >= 2
         val overallIndex = if (hasSufficientData) {
             activeDimensions.map { it.score }.average().roundToInt().coerceIn(0, 100)
         } else null
 
         val completedByDate = mutableMapOf<String, Int>()
-        tasks.filter { it.isCompleted }.forEach { t ->
+        activeTasks.filter { it.isCompleted && it.scheduledDate.isNotBlank() }.forEach { t ->
             completedByDate[t.scheduledDate] = (completedByDate[t.scheduledDate] ?: 0) + 1
         }
         habitLogs.filter { it.completed }.forEach { l ->
@@ -211,6 +252,45 @@ object AnalyticsEngine {
 
         val weeklySeries = last7.map { it to (completedByDate[it] ?: 0) }
         val monthlySeries = last30.map { it to (completedByDate[it] ?: 0) }
+
+        val thisWeekTasks = activeTasks.filter { it.scheduledDate in last7Set }
+        val thisWeekCompleted = thisWeekTasks.count { it.isCompleted }
+        val thisWeekRate = if (thisWeekTasks.isNotEmpty()) {
+            ((thisWeekCompleted.toFloat() / thisWeekTasks.size) * 100f).roundToInt()
+        } else 0
+
+        val prevWeekTasks = activeTasks.filter { it.scheduledDate in prev7Set }
+        val prevWeekCompleted = prevWeekTasks.count { it.isCompleted }
+        val prevWeekRate = if (prevWeekTasks.isNotEmpty()) {
+            ((prevWeekCompleted.toFloat() / prevWeekTasks.size) * 100f).roundToInt()
+        } else 0
+
+        val thisWeekHabits = habitLogs.count { it.completed && it.date in last7Set }
+        val taskMinutesThisWeek = thisWeekTasks.filter { it.isCompleted }.sumOf { it.estimatedMinutes }
+        val focusMinutesThisWeek = focusSessions
+            .filter { it.completed && !it.isBreak && DateUtils.epochToDateKey(it.endedAt) in last7Set }
+            .sumOf { it.actualMinutes }
+
+        val nonZeroDays = weeklySeries.filter { it.second > 0 }
+        val bestDay = nonZeroDays.maxByOrNull { it.second }?.let { DateUtils.hebrewShortDayLabel(it.first) + " (${it.second})" }
+        val weakestDay = if (weeklySeries.any { it.second > 0 }) {
+            weeklySeries.minByOrNull { it.second }?.let { DateUtils.hebrewShortDayLabel(it.first) + " (${it.second})" }
+        } else null
+
+        val weeklyComparison = WeeklyComparisonMetrics(
+            thisWeekCompletedTasks = thisWeekCompleted,
+            thisWeekTotalTasks = thisWeekTasks.size,
+            thisWeekCompletionRate = thisWeekRate,
+            prevWeekCompletedTasks = prevWeekCompleted,
+            prevWeekTotalTasks = prevWeekTasks.size,
+            prevWeekCompletionRate = prevWeekRate,
+            weekOverWeekDeltaPercent = thisWeekRate - prevWeekRate,
+            thisWeekHabitChecks = thisWeekHabits,
+            thisWeekActivityMinutes = maxOf(taskMinutesThisWeek, focusMinutesThisWeek),
+            bestDayLabel = bestDay,
+            weakestDayLabel = weakestDay,
+            hasComparisonData = thisWeekTasks.isNotEmpty() && prevWeekTasks.isNotEmpty()
+        )
 
         val positiveChanges = buildList {
             if (currentStreak >= 3) add("רצף עקבי של $currentStreak ימי פעילות")
@@ -236,14 +316,16 @@ object AnalyticsEngine {
             if (hasSelfTrustData && selfTrustScore < 50) {
                 add("אמון עצמי דורש דיוק: חלק מהתחייבויות ה-Daily 3 נדחות — הצב יעדים קטנים יותר")
             }
-            val openCount = tasks.count { !it.isCompleted && it.scheduledDate < todayKey }
-            if (openCount >= 3) {
-                add("יש $openCount משימות פתוחות מתאריכים קודמים שכדאי לתעדף או לנקות")
+            val openOverdue = activeTasks.count {
+                it.resolvedStatus == TaskStatus.OPEN && it.scheduledDate.isNotBlank() && it.scheduledDate < todayKey
+            }
+            if (openOverdue >= 3) {
+                add("יש $openOverdue משימות פתוחות מתאריכים קודמים שכדאי לתעדף בסקירת היום")
             }
         }
 
         val gamification = computeGamification(
-            tasks = tasks,
+            tasks = activeTasks,
             goalSteps = goalSteps,
             goals = goals,
             habitLogs = habitLogs,
@@ -259,14 +341,55 @@ object AnalyticsEngine {
             dimensions = dimensions,
             overallIndex = overallIndex,
             hasSufficientData = hasSufficientData,
-            formulaExplanationHe = "המדד מחושב כממוצע הממדים הפעילים מתוך הנתונים השמורים שלך (עקביות, ביצוע, אמון עצמי, צמיחה, איזון והתאוששות). המדד משקף דפוסי פעולה בלבד — לא את הערך שלך כאדם.",
+            formulaExplanationHe = "המדד מחושב כממוצע הממדים הפעילים מתוך הנתונים השמורים שלך (עקביות, ביצוע, אמון עצמי, צמיחה, איזון והתאוששות). משימות שבוטלו אינן פוגעות בציון הביצוע.",
             weeklySeries = weeklySeries,
             monthlySeries = monthlySeries,
+            weeklyComparison = weeklyComparison,
             domainAnalytics = domainStats,
             positiveChangesHe = positiveChanges,
             attentionAreasHe = attentionAreas,
             gamification = gamification
         )
+    }
+
+    fun computeGoalProgress(
+        goal: GoalEntity,
+        allSteps: List<GoalStepEntity>,
+        allTasks: List<TaskEntity>,
+        allGoals: List<GoalEntity> = emptyList()
+    ): Pair<Int, String> {
+        if (goal.isCompleted) return 100 to "הושלמה"
+        if (goal.progressMode == GoalProgressMode.MANUAL.name) {
+            return goal.manualProgressPercent.coerceIn(0, 100) to "עדכון ידני (${goal.manualProgressPercent}%)"
+        }
+        val steps = allSteps.filter { it.goalId == goal.id }
+        val linkedTasks = allTasks.filter { it.goalId == goal.id && it.resolvedStatus != TaskStatus.CANCELLED }
+        val childGoals = allGoals.filter { it.parentGoalId == goal.id }
+
+        val totalUnits = steps.size + linkedTasks.size + childGoals.size
+        if (totalUnits == 0) {
+            return 0 to "טרם נוספו צעדים או משימות"
+        }
+        val doneSteps = steps.count { it.isCompleted }
+        val doneTasks = linkedTasks.count { it.isCompleted }
+        val doneChildren = childGoals.count { it.isCompleted }
+
+        if (childGoals.isNotEmpty() && steps.isEmpty() && linkedTasks.isEmpty()) {
+            val avgChildrenPct = childGoals
+                .map { child -> computeGoalProgress(child, allSteps, allTasks, emptyList()).first }
+                .average()
+                .roundToInt()
+                .coerceIn(0, 100)
+            return avgChildrenPct to "${doneChildren} מתוך ${childGoals.size} מטרות משנה הושלמו"
+        }
+
+        val childProgressSum = childGoals.sumOf { child ->
+            computeGoalProgress(child, allSteps, allTasks, emptyList()).first / 100.0
+        }
+        val pct = (((doneSteps + doneTasks + childProgressSum) / totalUnits) * 100.0)
+            .roundToInt()
+            .coerceIn(0, 100)
+        return pct to "${doneSteps + doneTasks + doneChildren} מתוך $totalUnits הושלמו"
     }
 
     private fun buildActiveDateSet(
@@ -277,7 +400,7 @@ object AnalyticsEngine {
         journalEntries: List<JournalEntryEntity>
     ): Set<String> {
         val dates = mutableSetOf<String>()
-        tasks.filter { it.isCompleted }.forEach { dates.add(it.scheduledDate) }
+        tasks.filter { it.isCompleted && it.scheduledDate.isNotBlank() }.forEach { dates.add(it.scheduledDate) }
         habitLogs.filter { it.completed }.forEach { dates.add(it.date) }
         checkIns.forEach { dates.add(it.date) }
         focusSessions.filter { it.completed && !it.isBreak }.forEach { dates.add(DateUtils.epochToDateKey(it.endedAt)) }
@@ -454,6 +577,7 @@ object AnalyticsEngine {
             levelTitleHe = levelTitle,
             currentStreak = currentStreak,
             bestStreak = bestStreak,
+            streakDefinitionHe = "רצף נספר על כל יום עם משימה שהושלמה, הרגל שבוצע, סשן מיקוד, צ׳ק-אין או רשומת יומן.",
             totalFocusMinutes = totalFocusMin,
             completedTasksTotal = completedTasks,
             completedMilestonesTotal = completedMilestones,
@@ -482,35 +606,36 @@ object AnalyticsEngine {
         goals: List<GoalEntity>,
         todayKey: String = DateUtils.todayKey()
     ): String {
-        val completedToday = todayTasks.count { it.isCompleted }
-        val openToday = todayTasks.count { !it.isCompleted }
-        if (todayTasks.isEmpty() && goals.isEmpty()) {
+        val activeToday = todayTasks.filter { it.resolvedStatus != TaskStatus.CANCELLED }
+        val completedToday = activeToday.count { it.isCompleted }
+        val openToday = activeToday.count { !it.isCompleted }
+        val scheduledToday = activeToday.count { !it.isCompleted && !it.scheduledTime.isNullOrBlank() }
+
+        if (activeToday.isEmpty() && goals.isEmpty()) {
             return "התחל בהגדרת צעד אחד קטן להיום — פעולה אחת ברורה מייצרת בהירות מהר יותר מתכנון אינסופי."
         }
         if (todayCheckIn != null && todayCheckIn.energyLevel <= 2 && openToday > 2) {
-            return "רמת האנרגיה היום נמוכה (${todayCheckIn.energyLevel}/5) ויש $openToday משימות פתוחות. כדאי לצמצם ליום מינימום."
+            return "רמת האנרגיה היום נמוכה (${todayCheckIn.energyLevel}/5) ויש $openToday משימות פתוחות. כדאי לעבור ליום מינימום ולהתמקד בפעולה אחת."
         }
-        val daily3Slots = todayTasks.map { it.dailyThreeSlot }.toSet()
-        if (DailyThreeSlot.SELF.name !in daily3Slots && todayTasks.size >= 2) {
-            return "שמת דגש על משימות חיצוניות היום, אבל חסרה פעולת 'עצמי' ב-Daily 3 לשמירה על האנרגיה."
+        val openOverdue = allTasks.count {
+            it.resolvedStatus == TaskStatus.OPEN && it.scheduledDate.isNotBlank() && it.scheduledDate < todayKey
+        }
+        if (openOverdue >= 3) {
+            return "יש $openOverdue משימות פתוחות מתאריכים קודמים. בסקירת היום תוכל להחליט מה להעביר, לבטל או להשאיר ללא תאריך."
         }
         if (completedToday > 0 && openToday == 0) {
-            return "השלמת את כל $completedToday המשימות שהגדרת להיום. שמור על הקצב ואל תעמיס סתם."
+            return "השלמת את כל $completedToday המשימות להיום. שמור על הקצב ואל תעמיס סתם."
         }
-        val overdue = allTasks.count { !it.isCompleted && it.scheduledDate < todayKey }
-        if (overdue >= 3) {
-            return "יש $overdue משימות שנדחו מימים קודמים. שווה למחוק או לתעדף מחדש במקום לגרור עומס."
-        }
-        if (habits.isNotEmpty()) {
-            val doneTodayHabits = habitLogs.count { it.date == todayKey && it.completed }
-            if (doneTodayHabits == 0) {
-                return "עדיין לא סומן הרגל היום — הרגל אחד קטן שומר על הרצף בלי מאמץ גדול."
-            }
+        if (openToday > 0 && scheduledToday == 0) {
+            return "יש לך $openToday משימות פתוחות להיום בלי שעה משובצת — בחר אחת ושבץ אותה בציר הזמן."
         }
         val activeGoal = goals.firstOrNull { !it.isCompleted }
         if (activeGoal != null) {
-            return "המטרה הפעילה '${activeGoal.title}' תתקדם הכי טוב דרך צעד של 15 דקות היום."
+            return "המטרה '${activeGoal.title}' תתקדם הכי טוב דרך צעד ממוקד של 20 דקות היום."
         }
-        return "התקדמות אמיתית נמדדת בעקביות ריאלית: בחר את הפעולה הבאה והתחל בטיימר של 25 דקות."
+        if (habits.isNotEmpty() && habitLogs.none { it.date == todayKey && it.completed }) {
+            return "סימון של הרגל אחד קטן היום שומר על הרצף שלך יציב בלי מאמץ גדול."
+        }
+        return "בחר פעולה אחת ברורה להיום — התקדמות עקבית בונה מומנטום אמיתי."
     }
 }

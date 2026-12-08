@@ -1,8 +1,10 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,20 +14,27 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.QuestionAnswer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -42,17 +51,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.analytics.GamificationSnapshot
 import com.example.data.local.DailyCheckInEntity
 import com.example.data.local.GoalEntity
 import com.example.data.local.SummaryEntity
 import com.example.data.local.TaskEntity
 import com.example.data.model.DailyThreeSlot
 import com.example.data.model.GrowthDomain
+import com.example.data.model.NaturalTaskDraft
 import com.example.data.model.TaskPriority
 import com.example.ui.SummaryGenerationState
+import com.example.ui.theme.MaxLime
+import com.example.ui.theme.MaxOnLime
+import com.example.ui.theme.MaxSkyBlue
+import com.example.ui.theme.MaxSuccess
+import com.example.ui.theme.MaxWarning
+import com.example.util.DateUtils
 
 @Composable
 fun DomainTag(domain: GrowthDomain, modifier: Modifier = Modifier) {
@@ -235,7 +254,9 @@ fun TaskEditorDialog(
     initialTask: TaskEntity? = null,
     defaultScheduledDate: String,
     tomorrowDate: String,
+    defaultScheduledTime: String? = null,
     defaultSlot: DailyThreeSlot = DailyThreeSlot.NONE,
+    defaultGoalId: Long? = null,
     activeGoals: List<GoalEntity> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (
@@ -263,7 +284,9 @@ fun TaskEditorDialog(
     var scheduledDate by remember(initialTask, defaultScheduledDate) {
         mutableStateOf(initialTask?.scheduledDate ?: defaultScheduledDate)
     }
-    var scheduledTime by remember(initialTask) { mutableStateOf(initialTask?.scheduledTime.orEmpty()) }
+    var scheduledTime by remember(initialTask, defaultScheduledTime) {
+        mutableStateOf(initialTask?.scheduledTime ?: defaultScheduledTime.orEmpty())
+    }
     var reminderTime by remember(initialTask) { mutableStateOf(initialTask?.reminderTime.orEmpty()) }
     var deadlineDate by remember(initialTask) { mutableStateOf(initialTask?.deadlineDate.orEmpty()) }
     var isMit by remember(initialTask) { mutableStateOf(initialTask?.isMostImportant ?: false) }
@@ -280,9 +303,11 @@ fun TaskEditorDialog(
         )
     }
     var estimatedMinutes by remember(initialTask) {
-        mutableIntStateOf(initialTask?.estimatedMinutes ?: 25)
+        mutableIntStateOf(initialTask?.estimatedMinutes ?: 30)
     }
-    var selectedGoalId by remember(initialTask) { mutableStateOf(initialTask?.goalId) }
+    var selectedGoalId by remember(initialTask, defaultGoalId) {
+        mutableStateOf(initialTask?.goalId ?: defaultGoalId)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -349,9 +374,12 @@ fun TaskEditorDialog(
                 }
 
                 Text("תאריך מתוכנן", style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     FilterChip(
-                        selected = scheduledDate == defaultScheduledDate,
+                        selected = scheduledDate == defaultScheduledDate && defaultScheduledDate.isNotBlank(),
                         onClick = { scheduledDate = defaultScheduledDate },
                         label = { Text("היום") }
                     )
@@ -360,12 +388,24 @@ fun TaskEditorDialog(
                         onClick = { scheduledDate = tomorrowDate },
                         label = { Text("מחר") }
                     )
+                    FilterChip(
+                        selected = scheduledDate.isBlank(),
+                        onClick = { scheduledDate = "" },
+                        label = { Text("ללא תאריך") }
+                    )
                 }
+                OutlinedTextField(
+                    value = scheduledDate,
+                    onValueChange = { scheduledDate = it.trim() },
+                    label = { Text("תאריך (YYYY-MM-DD או ריק לללא תאריך)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
 
                 OutlinedTextField(
                     value = scheduledTime,
                     onValueChange = { scheduledTime = it },
-                    label = { Text("שעה מתוכננת (למשל 18:30)") },
+                    label = { Text("שעה מתוכננת (למשל 18:30, ריק לרשימת היום)") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
@@ -388,7 +428,7 @@ fun TaskEditorDialog(
                 OutlinedTextField(
                     value = reminderTime,
                     onValueChange = { reminderTime = it },
-                    label = { Text("תזכורת בשעה (למשל 18:15, לא חובה)") },
+                    label = { Text("תזכורת מותאמת בשעה (למשל 18:15, לא חובה)") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
@@ -404,7 +444,7 @@ fun TaskEditorDialog(
                             onClick = { selectedGoalId = null },
                             label = { Text("ללא") }
                         )
-                        activeGoals.take(5).forEach { goal ->
+                        activeGoals.take(8).forEach { goal ->
                             FilterChip(
                                 selected = selectedGoalId == goal.id,
                                 onClick = { selectedGoalId = goal.id },
@@ -444,11 +484,16 @@ fun TaskEditorDialog(
             Button(
                 onClick = {
                     if (title.isNotBlank()) {
+                        val safeDate = if (scheduledDate.isBlank() || DateUtils.isValidDateKey(scheduledDate)) {
+                            scheduledDate
+                        } else {
+                            defaultScheduledDate
+                        }
                         onSave(
                             title,
                             notes,
                             selectedDomain,
-                            scheduledDate,
+                            safeDate,
                             scheduledTime.trim().ifBlank { null },
                             isMit,
                             isRecurring,
@@ -470,6 +515,246 @@ fun TaskEditorDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("ביטול") }
+        }
+    )
+}
+
+@Composable
+fun NaturalLanguageTaskDialog(
+    draft: NaturalTaskDraft,
+    isRefiningWithAi: Boolean,
+    todayKey: String,
+    tomorrowKey: String,
+    onDraftChange: (NaturalTaskDraft) -> Unit,
+    onConfirm: (NaturalTaskDraft) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaxLime, modifier = Modifier.size(20.dp))
+                Text("תצוגה מקדימה לשיבוץ", style = MaterialTheme.typography.titleMedium)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (isRefiningWithAi) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaxLime)
+                        Text("מדייק פרטים עם AI...", style = MaterialTheme.typography.labelMedium, color = MaxLime)
+                    }
+                }
+
+                if (draft.needsClarification && !draft.clarificationQuestion.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaxWarning.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, MaxWarning.copy(alpha = 0.5f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.QuestionAnswer, contentDescription = null, tint = MaxWarning, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = draft.clarificationQuestion,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = draft.title,
+                    onValueChange = { onDraftChange(draft.copy(title = it)) },
+                    label = { Text("שם הפעולה") },
+                    modifier = Modifier.fillMaxWidth().testTag("nlp_preview_title_input"),
+                    singleLine = true
+                )
+
+                Text("תאריך", style = MaterialTheme.typography.labelLarge)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = draft.scheduledDate == todayKey,
+                        onClick = { onDraftChange(draft.copy(scheduledDate = todayKey)) },
+                        label = { Text("היום") }
+                    )
+                    FilterChip(
+                        selected = draft.scheduledDate == tomorrowKey,
+                        onClick = { onDraftChange(draft.copy(scheduledDate = tomorrowKey)) },
+                        label = { Text("מחר") }
+                    )
+                    FilterChip(
+                        selected = draft.scheduledDate.isBlank(),
+                        onClick = { onDraftChange(draft.copy(scheduledDate = "")) },
+                        label = { Text("ללא תאריך") }
+                    )
+                }
+
+                OutlinedTextField(
+                    value = draft.scheduledTime.orEmpty(),
+                    onValueChange = { value ->
+                        onDraftChange(draft.copy(scheduledTime = value.ifBlank { null }))
+                    },
+                    label = { Text("שעה (למשל 18:00 — ריק לרשימה כללית)") },
+                    modifier = Modifier.fillMaxWidth().testTag("nlp_preview_time_input"),
+                    singleLine = true
+                )
+
+                Text("משך משוער: ${draft.estimatedMinutes} דקות", style = MaterialTheme.typography.labelLarge)
+                Slider(
+                    value = draft.estimatedMinutes.toFloat(),
+                    onValueChange = {
+                        onDraftChange(draft.copy(estimatedMinutes = ((it / 5f).toInt() * 5).coerceIn(5, 180)))
+                    },
+                    valueRange = 5f..120f
+                )
+
+                Text("תחום", style = MaterialTheme.typography.labelLarge)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    GrowthDomain.entries.forEach { d ->
+                        FilterChip(
+                            selected = draft.domain == d,
+                            onClick = { onDraftChange(draft.copy(domain = d)) },
+                            label = { Text(d.titleHe) }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(draft) },
+                enabled = draft.title.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = MaxLime, contentColor = MaxOnLime),
+                modifier = Modifier.testTag("nlp_confirm_button")
+            ) {
+                Text("אשר ושבץ")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("ביטול") }
+        }
+    )
+}
+
+@Composable
+fun AchievementsDialog(
+    gamification: GamificationSnapshot,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = MaxLime)
+                Text("רצף והישגים")
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaxLime.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, MaxLime.copy(alpha = 0.45f))
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = MaxLime, modifier = Modifier.size(26.dp))
+                            Column {
+                                Text("רצף נוכחי: ${gamification.currentStreak} ימים", style = MaterialTheme.typography.titleSmall)
+                                Text("שיא אישי: ${gamification.bestStreak} ימים", style = MaterialTheme.typography.labelMedium, color = MaxSkyBlue)
+                            }
+                        }
+                        Surface(shape = CircleShape, color = MaxLime) {
+                            Text(
+                                text = "דרגה ${gamification.level}",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaxOnLime,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = gamification.streakDefinitionHe,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                LinearProgressIndicator(
+                    progress = { (gamification.xpInLevel.toFloat() / gamification.xpForNextLevel).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)),
+                    color = MaxLime,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                )
+                Text(
+                    text = "${gamification.levelTitleHe} · ${gamification.totalXp} XP מצטבר",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaxLime
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                Text("הישגים", style = MaterialTheme.typography.titleSmall)
+                gamification.achievements.forEach { ach ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (ach.unlocked) MaxSuccess.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        border = BorderStroke(1.dp, if (ach.unlocked) MaxSuccess.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(if (ach.unlocked) MaxSuccess else MaterialTheme.colorScheme.outline),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = if (ach.unlocked) MaxOnLime else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(ach.titleHe, style = MaterialTheme.typography.labelLarge)
+                                Text(ach.descriptionHe, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) { Text("סגור") }
         }
     )
 }

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -59,6 +58,7 @@ import com.example.data.local.TaskEntity
 import com.example.data.model.DailyThreeSlot
 import com.example.data.model.GrowthDomain
 import com.example.data.model.TaskPriority
+import com.example.data.model.TaskStatus
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.TaskEditorDialog
 import com.example.ui.theme.MaxLime
@@ -83,6 +83,8 @@ fun DailyPlannerScreen(
     ) -> Unit,
     onUpdateTask: (TaskEntity) -> Unit,
     onPostponeTask: (TaskEntity) -> Unit,
+    onMoveToUndated: (TaskEntity) -> Unit,
+    onCancelTask: (TaskEntity) -> Unit,
     onDeleteTask: (Long) -> Unit,
     onOpenAdaptiveCoach: (String) -> Unit,
     onBack: () -> Unit,
@@ -95,7 +97,9 @@ fun DailyPlannerScreen(
     var showAddDialog by remember { mutableStateOf(false) }
 
     val dayTasks = remember(allTasks, selectedDateKey, isMinimumDayActive, todayKey) {
-        val base = allTasks.filter { it.scheduledDate == selectedDateKey }
+        val base = allTasks.filter {
+            it.scheduledDate == selectedDateKey && it.resolvedStatus != TaskStatus.CANCELLED
+        }
         if (isMinimumDayActive && selectedDateKey == todayKey) {
             val minOnly = base.filter { it.isMinimumDayAction || it.dailyThreeSlot != DailyThreeSlot.NONE.name }
             minOnly.ifEmpty { base.take(2) }
@@ -149,7 +153,7 @@ fun DailyPlannerScreen(
             }
         }
 
-        // Date selector + Minimum Day toggle
+        // Date selector (Today, Tomorrow, Undated) + Minimum Day toggle
         item {
             Row(
                 modifier = Modifier
@@ -167,6 +171,11 @@ fun DailyPlannerScreen(
                     selected = selectedDateKey == tomorrowKey,
                     onClick = { selectedDateKey = tomorrowKey },
                     label = { Text("מחר ($tomorrowKey)") }
+                )
+                FilterChip(
+                    selected = selectedDateKey.isBlank(),
+                    onClick = { selectedDateKey = "" },
+                    label = { Text("ללא תאריך") }
                 )
                 FilterChip(
                     selected = isMinimumDayActive,
@@ -227,7 +236,7 @@ fun DailyPlannerScreen(
             item {
                 EmptyStateCard(
                     icon = Icons.Rounded.EventNote,
-                    title = "אין משימות בתאריך זה",
+                    title = if (selectedDateKey.isBlank()) "אין משימות ברשימת ללא תאריך" else "אין משימות בתאריך זה",
                     subtitle = if (isMinimumDayActive) {
                         "במצב יום מינימום בחר פעולה קטנה אחת או בטל סינון כדי לראות הכל."
                     } else {
@@ -248,6 +257,8 @@ fun DailyPlannerScreen(
                         onToggle = { onToggleTask(task) },
                         onEdit = { editingTask = task },
                         onPostpone = { onPostponeTask(task) },
+                        onMoveToUndated = { onMoveToUndated(task) },
+                        onCancel = { onCancelTask(task) },
                         onToggleMinDay = { onToggleMinimumDayAction(task) },
                         onDelete = { onDeleteTask(task.id) }
                     )
@@ -256,7 +267,7 @@ fun DailyPlannerScreen(
 
             if (unscheduledTasks.isNotEmpty()) {
                 item {
-                    Text("ללא שעה קבועה", style = MaterialTheme.typography.titleMedium)
+                    Text(if (selectedDateKey.isBlank()) "משימות ללא תאריך" else "ללא שעה קבועה", style = MaterialTheme.typography.titleMedium)
                 }
                 items(unscheduledTasks, key = { it.id }) { task ->
                     PlannerTaskCard(
@@ -264,6 +275,8 @@ fun DailyPlannerScreen(
                         onToggle = { onToggleTask(task) },
                         onEdit = { editingTask = task },
                         onPostpone = { onPostponeTask(task) },
+                        onMoveToUndated = { onMoveToUndated(task) },
+                        onCancel = { onCancelTask(task) },
                         onToggleMinDay = { onToggleMinimumDayAction(task) },
                         onDelete = { onDeleteTask(task.id) }
                     )
@@ -324,6 +337,8 @@ private fun PlannerTaskCard(
     onToggle: () -> Unit,
     onEdit: () -> Unit,
     onPostpone: () -> Unit,
+    onMoveToUndated: () -> Unit,
+    onCancel: () -> Unit,
     onToggleMinDay: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -389,7 +404,10 @@ private fun PlannerTaskCard(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -400,6 +418,19 @@ private fun PlannerTaskCard(
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
+                }
+                if (task.scheduledDate.isNotBlank()) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.clickable(onClick = onMoveToUndated)
+                    ) {
+                        Text(
+                            text = "ללא תאריך",
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
                 }
                 Surface(
                     shape = CircleShape,
@@ -412,6 +443,20 @@ private fun PlannerTaskCard(
                         color = if (task.isMinimumDayAction) MaxLime else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
+                }
+                if (!task.isCompleted) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaxWarning.copy(alpha = 0.14f),
+                        modifier = Modifier.clickable(onClick = onCancel)
+                    ) {
+                        Text(
+                            text = "בטל משימה",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaxWarning,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
                 }
             }
         }

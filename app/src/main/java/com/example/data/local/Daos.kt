@@ -33,8 +33,29 @@ interface TaskDao {
     @Query("UPDATE tasks SET dailyThreeSlot = 'NONE' WHERE scheduledDate = :date AND dailyThreeSlot = :slot")
     suspend fun clearDailyThreeSlotForDate(date: String, slot: String)
 
+    @Query("UPDATE tasks SET goalId = NULL WHERE goalId = :goalId")
+    suspend fun unlinkTasksFromGoal(goalId: Long)
+
+    @Query("SELECT * FROM tasks WHERE challengeId = :challengeId AND scheduledDate = :date LIMIT 1")
+    suspend fun findTaskForChallengeAndDate(challengeId: Long, date: String): TaskEntity?
+
     @Query("DELETE FROM tasks")
     suspend fun deleteAllTasks()
+
+    @Query("SELECT * FROM task_status_history ORDER BY changedAt DESC")
+    fun observeAllStatusHistory(): Flow<List<TaskStatusHistoryEntity>>
+
+    @Query("SELECT * FROM task_status_history WHERE taskId = :taskId ORDER BY changedAt DESC")
+    fun observeHistoryForTask(taskId: Long): Flow<List<TaskStatusHistoryEntity>>
+
+    @Query("SELECT * FROM task_status_history ORDER BY changedAt DESC")
+    suspend fun getAllStatusHistoryOnce(): List<TaskStatusHistoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertStatusHistory(entry: TaskStatusHistoryEntity): Long
+
+    @Query("DELETE FROM task_status_history")
+    suspend fun deleteAllStatusHistory()
 }
 
 @Dao
@@ -51,11 +72,20 @@ interface GoalDao {
     @Query("SELECT * FROM goal_steps ORDER BY sortOrder ASC, id ASC")
     suspend fun getAllGoalStepsOnce(): List<GoalStepEntity>
 
+    @Query("SELECT * FROM goal_progress_logs ORDER BY createdAt DESC")
+    fun observeAllGoalProgressLogs(): Flow<List<GoalProgressLogEntity>>
+
+    @Query("SELECT * FROM goal_progress_logs ORDER BY createdAt DESC")
+    suspend fun getAllGoalProgressLogsOnce(): List<GoalProgressLogEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertGoal(goal: GoalEntity): Long
 
     @Update
     suspend fun updateGoal(goal: GoalEntity)
+
+    @Query("UPDATE goals SET parentGoalId = NULL WHERE parentGoalId = :parentId")
+    suspend fun unlinkChildGoals(parentId: Long)
 
     @Query("DELETE FROM goals WHERE id = :id")
     suspend fun deleteGoalById(id: Long)
@@ -68,6 +98,12 @@ interface GoalDao {
 
     @Query("DELETE FROM goal_steps WHERE id = :id")
     suspend fun deleteGoalStepById(id: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertProgressLog(log: GoalProgressLogEntity): Long
+
+    @Query("DELETE FROM goal_progress_logs")
+    suspend fun deleteAllProgressLogs()
 
     @Query("DELETE FROM goals")
     suspend fun deleteAllGoals()
@@ -254,4 +290,25 @@ interface DomainNoteDao {
 
     @Query("DELETE FROM domain_notes")
     suspend fun deleteAllDomainNotes()
+}
+
+@Dao
+interface PersonalReminderDao {
+    @Query("SELECT * FROM personal_reminders ORDER BY hour ASC, minute ASC, id ASC")
+    fun observeAllReminders(): Flow<List<PersonalReminderEntity>>
+
+    @Query("SELECT * FROM personal_reminders ORDER BY hour ASC, minute ASC, id ASC")
+    suspend fun getAllRemindersOnce(): List<PersonalReminderEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertReminder(reminder: PersonalReminderEntity): Long
+
+    @Update
+    suspend fun updateReminder(reminder: PersonalReminderEntity)
+
+    @Query("DELETE FROM personal_reminders WHERE id = :id")
+    suspend fun deleteReminderById(id: Long)
+
+    @Query("DELETE FROM personal_reminders")
+    suspend fun deleteAllReminders()
 }

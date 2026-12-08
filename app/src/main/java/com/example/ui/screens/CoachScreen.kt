@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Book
 import androidx.compose.material.icons.rounded.Check
@@ -66,12 +67,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.ai.CoachPlanDraft
 import com.example.ai.ProposedAction
 import com.example.ai.ProposedActionJson
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.JournalEntryEntity
 import com.example.data.model.CoachMode
+import com.example.ui.CoachPlanUiState
 import com.example.ui.CoachUiState
+import com.example.ui.components.CoachPlanBuilderDialog
 import com.example.ui.theme.MaxEmerald
 import com.example.ui.theme.MaxLime
 import com.example.ui.theme.MaxOnLime
@@ -85,6 +89,7 @@ fun CoachScreen(
     aiEnabled: Boolean,
     firebaseInitialized: Boolean,
     coachUiState: CoachUiState,
+    coachPlanState: CoachPlanUiState,
     isOnline: Boolean,
     prefillPrompt: String?,
     attachedJournalEntry: JournalEntryEntity?,
@@ -97,10 +102,15 @@ fun CoachScreen(
     onRejectActions: (ChatMessageEntity) -> Unit,
     onDismissError: () -> Unit,
     onClearChat: () -> Unit,
+    onRequestCoachPlan: (String, String) -> Unit,
+    onUpdateCoachPlanDraft: (CoachPlanDraft) -> Unit,
+    onConfirmCoachPlan: (CoachPlanDraft) -> Unit,
+    onDismissCoachPlan: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var inputText by remember { mutableStateOf("") }
     var showClearDialog by remember { mutableStateOf(false) }
+    var showPlanBuilderDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     LaunchedEffect(prefillPrompt) {
@@ -162,7 +172,7 @@ fun CoachScreen(
                                 !aiEnabled -> "AI כבוי (מצב מקומי)"
                                 !firebaseInitialized -> "Firebase לא מוגדר (חסר google-services.json)"
                                 !isOnline -> "ללא אינטרנט (מצב מקומי)"
-                                else -> "מחובר · מצב אסטרטגי"
+                                else -> "מחובר · הקשר מלא פעיל"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = if (activeAi) MaxEmerald else MaxWarning
@@ -170,21 +180,41 @@ fun CoachScreen(
                     }
                 }
 
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clickable(enabled = messages.isNotEmpty()) { showClearDialog = true }
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteSweep,
-                            contentDescription = "ניקוי היסטוריית שיחה",
-                            tint = if (messages.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                            modifier = Modifier.size(19.dp)
-                        )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaxLime.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, MaxLime.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .clickable { showPlanBuilderDialog = true }
+                            .testTag("open_plan_builder_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = "בניית תוכנית", tint = MaxLime, modifier = Modifier.size(15.dp))
+                            Text("בנה תוכנית", style = MaterialTheme.typography.labelMedium, color = MaxLime)
+                        }
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clickable(enabled = messages.isNotEmpty()) { showClearDialog = true }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteSweep,
+                                contentDescription = "ניקוי היסטוריית שיחה",
+                                tint = if (messages.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -274,10 +304,18 @@ fun CoachScreen(
                             }
                             Text(activeMode.descriptionHe, style = MaterialTheme.typography.bodyMedium, color = MaxLime)
                             Text(
-                                "כתוב בטבעיות מה קורה עכשיו — למשל שינוי בלו״ז, משימה שנדחית או מטרה חדשה. כל שינוי מהותי מוצג כהצעה לאישור שלך בלבד.",
+                                "כתוב בטבעיות מה קורה עכשיו, או השתמש ב׳בנה תוכנית׳ כדי להפוך מטרה גדולה לאבני דרך ומשימות הניתנות לעריכה לפני השמירה.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            OutlinedButton(
+                                onClick = { showPlanBuilderDialog = true },
+                                shape = CircleShape
+                            ) {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaxLime, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("פתח בונה תוכניות עבודה (AI)")
+                            }
                         }
                     }
                 }
@@ -379,7 +417,6 @@ fun CoachScreen(
                     }
                 }
             }
-
         }
 
         if (coachUiState is CoachUiState.Error) {
@@ -406,7 +443,6 @@ fun CoachScreen(
             }
         }
 
-        // Attached Journal Entry Pill (explicitly shared for this request only)
         attachedJournalEntry?.let { entry ->
             Surface(
                 color = MaxSkyBlue.copy(alpha = 0.14f),
@@ -432,7 +468,6 @@ fun CoachScreen(
             }
         }
 
-        // Mode-specific starter prompts
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -457,7 +492,6 @@ fun CoachScreen(
             }
         }
 
-        // Composer
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -520,6 +554,22 @@ fun CoachScreen(
                 }) { Text("נקה שיחה") }
             },
             dismissButton = { TextButton(onClick = { showClearDialog = false }) { Text("ביטול") } }
+        )
+    }
+
+    if (showPlanBuilderDialog || coachPlanState !is CoachPlanUiState.Idle) {
+        CoachPlanBuilderDialog(
+            planState = coachPlanState,
+            onRequestPlan = onRequestCoachPlan,
+            onUpdateDraft = onUpdateCoachPlanDraft,
+            onConfirmSavePlan = { draft ->
+                onConfirmCoachPlan(draft)
+                showPlanBuilderDialog = false
+            },
+            onDismiss = {
+                onDismissCoachPlan()
+                showPlanBuilderDialog = false
+            }
         )
     }
 }
